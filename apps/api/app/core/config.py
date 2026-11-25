@@ -69,6 +69,15 @@ class Settings(BaseSettings):
     intelligence_max_file_bytes: int = Field(default=256_000, alias="INTELLIGENCE_MAX_FILE_BYTES")
     intelligence_chunk_chars: int = Field(default=4000, alias="INTELLIGENCE_CHUNK_CHARS")
 
+    # Phase 4 autonomous developer / sandbox
+    worktree_root: str = Field(default="/tmp/devos-worktrees", alias="DEVOS_WORKTREE_ROOT")
+    sandbox_default_timeout_seconds: int = Field(default=120, alias="SANDBOX_DEFAULT_TIMEOUT_SECONDS")
+    sandbox_max_output_bytes: int = Field(default=512_000, alias="SANDBOX_MAX_OUTPUT_BYTES")
+    sandbox_enable_docker: bool = Field(default=False, alias="SANDBOX_ENABLE_DOCKER")
+    sandbox_enable_network: bool = Field(default=False, alias="SANDBOX_ENABLE_NETWORK")
+    sandbox_max_memory_mb: int = Field(default=512, alias="SANDBOX_MAX_MEMORY_MB")
+    autonomous_apply_writes: bool = Field(default=True, alias="AUTONOMOUS_APPLY_WRITES")
+
     @field_validator("api_cors_origins", mode="before")
     @classmethod
     def parse_cors(cls, value: object) -> object:

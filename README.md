@@ -16,6 +16,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and:
 - [ADR-002 Phase 2 orchestration](docs/ADR-002-phase2-orchestration.md)
 - [ADR-003 JARVIS extensibility](docs/ADR-003-jarvis-extensibility.md)
 - [ADR-004 Phase 3 Project Intelligence](docs/ADR-004-phase3-intelligence.md)
+- [ADR-005 Phase 4 Autonomous Developer](docs/ADR-005-phase4-autonomous.md)
 
 ## Stack
 

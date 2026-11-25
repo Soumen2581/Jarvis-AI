@@ -109,13 +109,26 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
     };
   }, [detail.status, initial.id, lastSeq, refresh]);
 
-  async function act(kind: "approve" | "reject" | "cancel") {
+  async function act(
+    kind:
+      | "approve"
+      | "reject"
+      | "cancel"
+      | "review"
+      | "approveChanges"
+      | "rejectChanges"
+      | "rollback",
+  ) {
     setPending(kind);
     setError(null);
     try {
       if (kind === "approve") await api.executions.approve(initial.id);
       if (kind === "reject") await api.executions.reject(initial.id);
       if (kind === "cancel") await api.executions.cancel(initial.id);
+      if (kind === "review") await api.executions.review(initial.id);
+      if (kind === "approveChanges") await api.executions.approveChanges(initial.id);
+      if (kind === "rejectChanges") await api.executions.rejectChanges(initial.id);
+      if (kind === "rollback") await api.executions.rollback(initial.id, true);
       await refresh();
       router.refresh();
     } catch (err) {
@@ -167,7 +180,9 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
               </Button>
             </>
           ) : null}
-          {["planning", "awaiting_approval", "approved", "running"].includes(detail.status) ? (
+          {["planning", "awaiting_approval", "approved", "running", "awaiting_change_review"].includes(
+            detail.status,
+          ) ? (
             <Button
               variant="secondary"
               disabled={pending !== null}
@@ -176,10 +191,63 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
               Cancel
             </Button>
           ) : null}
+          {detail.status === "awaiting_change_review" || detail.changeset?.diff_text ? (
+            <>
+              <Button
+                variant="secondary"
+                disabled={pending !== null}
+                onClick={() => act("review")}
+              >
+                {pending === "review" ? "Reviewing…" : "Run review"}
+              </Button>
+              <Button disabled={pending !== null} onClick={() => act("approveChanges")}>
+                {pending === "approveChanges" ? "Approving…" : "Approve changes"}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={pending !== null}
+                onClick={() => act("rejectChanges")}
+              >
+                Reject changes
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={pending !== null}
+                onClick={() => act("rollback")}
+              >
+                {pending === "rollback" ? "Rolling back…" : "Rollback worktree"}
+              </Button>
+            </>
+          ) : null}
         </div>
       </div>
       {error ? <p className="text-sm text-rose-600">{error}</p> : null}
       {detail.error ? <p className="text-sm text-rose-600">{detail.error}</p> : null}
+
+      {detail.worktree ? (
+        <Card>
+          <CardHeader
+            title="Isolated worktree"
+            description="Original repository checkout is not modified until an explicit approved integration step"
+          />
+          <CardBody className="space-y-1 text-sm">
+            <p>
+              <span className="text-slate-500">Branch</span>{" "}
+              <span className="font-mono text-teal-800">{detail.worktree.branch_name}</span>
+            </p>
+            <p className="break-all">
+              <span className="text-slate-500">Path</span> {detail.worktree.path}
+            </p>
+            <p>
+              <span className="text-slate-500">Status</span> {detail.worktree.status}
+              {detail.worktree.has_uncommitted_changes ? " · dirty" : " · clean"}
+            </p>
+            <p className="text-xs text-slate-500">
+              Source repo (read-only for coding): {detail.worktree.source_repo_path}
+            </p>
+          </CardBody>
+        </Card>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card>
@@ -291,6 +359,100 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
           </CardBody>
         </Card>
       </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Card>
+          <CardHeader
+            title="Git diff"
+            description="Actual worktree changes from PostgreSQL — not simulated"
+          />
+          <CardBody className="space-y-2 text-sm">
+            {detail.changeset ? (
+              <>
+                <p className="text-xs text-slate-500">
+                  +{detail.changeset.files_added} ~{detail.changeset.files_modified} -
+                  {detail.changeset.files_deleted}
+                </p>
+                <ul className="text-xs text-slate-600">
+                  {(detail.changeset.changed_files || []).slice(0, 40).map((f) => (
+                    <li key={`${f.action}-${f.path}`} className="font-mono">
+                      {f.action} {f.path}
+                    </li>
+                  ))}
+                </ul>
+                <pre className="max-h-80 overflow-auto rounded bg-slate-950 p-3 text-[11px] text-slate-100">
+                  {detail.changeset.diff_text || "(no diff text yet)"}
+                </pre>
+              </>
+            ) : (
+              <p className="text-slate-500">
+                No changeset yet. FULL mode writes appear here after agents modify the worktree.
+              </p>
+            )}
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader title="Code review" description="Independent review — agents cannot self-approve" />
+          <CardBody className="space-y-3 text-sm">
+            {(detail.reviews || []).length === 0 ? (
+              <p className="text-slate-500">No reviews yet.</p>
+            ) : (
+              (detail.reviews || []).map((review) => (
+                <div key={review.id} className="rounded border border-slate-200 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{review.reviewer_agent}</span>
+                    <Badge variant={taskStatusVariant(review.status)}>{review.verdict || review.status}</Badge>
+                  </div>
+                  {review.self_review_blocked ? (
+                    <p className="mt-1 text-xs text-rose-600">Self-review blocked</p>
+                  ) : null}
+                  <p className="mt-1 text-xs text-slate-700">{review.summary}</p>
+                  {review.security_concerns?.length ? (
+                    <ul className="mt-1 list-disc pl-4 text-xs text-rose-700">
+                      {review.security_concerns.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </CardBody>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader
+          title="Sandboxed command audit"
+          description="Allow-listed commands only — unrestricted shell is disabled"
+        />
+        <CardBody className="max-h-64 space-y-2 overflow-y-auto text-sm">
+          {(detail.command_audits || []).length === 0 ? (
+            <p className="text-slate-500">No sandboxed commands recorded for this execution.</p>
+          ) : (
+            (detail.command_audits || []).map((cmd) => (
+              <div key={cmd.id} className="rounded border border-slate-200 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px]">{(cmd.argv || []).join(" ")}</span>
+                  <Badge variant={taskStatusVariant(cmd.status)}>{cmd.status}</Badge>
+                </div>
+                {cmd.denial_reason ? (
+                  <p className="text-xs text-rose-600">{cmd.denial_reason}</p>
+                ) : null}
+                {cmd.stdout ? (
+                  <pre className="mt-1 max-h-24 overflow-auto bg-slate-50 p-2 text-[10px]">{cmd.stdout}</pre>
+                ) : null}
+                {cmd.stderr ? (
+                  <pre className="mt-1 max-h-24 overflow-auto bg-rose-50 p-2 text-[10px] text-rose-800">
+                    {cmd.stderr}
+                  </pre>
+                ) : null}
+              </div>
+            ))
+          )}
+        </CardBody>
+      </Card>
     </div>
   );
 }

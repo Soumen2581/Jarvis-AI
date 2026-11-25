@@ -12,6 +12,7 @@ from app.api.v1 import (
     memory,
     overview,
     projects,
+    sandbox,
     tasks,
     tools,
 )
@@ -28,3 +29,4 @@ api_router.include_router(ai.router, prefix="/api/v1")
 api_router.include_router(executions.router, prefix="/api/v1")
 api_router.include_router(tools.router, prefix="/api/v1")
 api_router.include_router(jarvis.router, prefix="/api/v1")
+api_router.include_router(sandbox.router, prefix="/api/v1")

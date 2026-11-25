@@ -15,7 +15,11 @@ from app.db.base import Base
 from app.models import (  # noqa: F401
     AgentEvent,
     AgentRun,
+    CodeReview,
+    CommandAudit,
+    ExecutionChangeset,
     ExecutionSession,
+    ExecutionWorktree,
     FileLease,
     IndexedChunk,
     MemoryEntry,

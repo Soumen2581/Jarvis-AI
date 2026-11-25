@@ -116,6 +116,88 @@ async def cancel_execution(
     return ExecutionRead.model_validate(session)
 
 
+@router.post("/{execution_id}/review", response_model=ExecutionDetail)
+async def start_change_review(
+    execution_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ExecutionDetail:
+    from app.services import review as review_service
+
+    session = await execution_service.get_execution(db, execution_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    try:
+        await review_service.start_review(db, execution_session_id=execution_id)
+    except review_service.ReviewError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = await execution_service.get_execution_detail(db, execution_id)
+    assert detail is not None
+    return detail
+
+
+@router.post("/{execution_id}/approve-changes", response_model=ExecutionDetail)
+async def approve_changes(
+    execution_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ExecutionDetail:
+    from app.services import review as review_service
+
+    session = await execution_service.get_execution(db, execution_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    try:
+        await review_service.human_approve_changes(db, execution_id)
+    except review_service.ReviewError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = await execution_service.get_execution_detail(db, execution_id)
+    assert detail is not None
+    return detail
+
+
+@router.post("/{execution_id}/reject-changes", response_model=ExecutionDetail)
+async def reject_changes(
+    execution_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ExecutionDetail:
+    from app.services import review as review_service
+
+    session = await execution_service.get_execution(db, execution_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    try:
+        await review_service.human_reject_changes(db, execution_id)
+    except review_service.ReviewError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = await execution_service.get_execution_detail(db, execution_id)
+    assert detail is not None
+    return detail
+
+
+@router.post("/{execution_id}/rollback", response_model=ExecutionDetail)
+async def rollback_execution(
+    execution_id: UUID,
+    cleanup: bool = Query(default=False),
+    allow_discard_uncommitted: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+    orchestrator: Orchestrator = Depends(get_orchestrator),
+) -> ExecutionDetail:
+    session = await execution_service.get_execution(db, execution_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Execution not found")
+    try:
+        await orchestrator.rollback_worktree(
+            db,
+            session,
+            cleanup=cleanup,
+            allow_discard_uncommitted=allow_discard_uncommitted,
+        )
+    except OrchestratorError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    detail = await execution_service.get_execution_detail(db, execution_id)
+    assert detail is not None
+    return detail
+
+
 @router.get("/{execution_id}/events", response_model=list[AgentEventRead])
 async def get_events(
     execution_id: UUID,
@@ -175,6 +257,9 @@ async def stream_events(
                     "failed",
                     "cancelled",
                     "rejected",
+                    "rolled_back",
+                    "changes_approved",
+                    "awaiting_change_review",
                 }:
                     # Allow a couple keepalives then end so late events flush
                     if idle_rounds >= 3:

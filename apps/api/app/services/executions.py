@@ -8,11 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_run import AgentRun
+from app.models.command_audit import CommandAudit
 from app.models.execution import ExecutionSession
 from app.models.task import Task
 from app.models.task_dependency import TaskDependency
 from app.schemas.execution import ExecutionDetail, ExecutionRead
+from app.services import changes as change_service
 from app.services import events as event_service
+from app.services import review as review_service
+from app.services.worktrees import get_worktree_manager
 
 
 async def list_executions(
@@ -70,6 +74,25 @@ async def get_execution_detail(db: AsyncSession, execution_id: UUID) -> Executio
         .all()
     )
     recent = await event_service.list_events(db, execution_id, after_sequence=0, limit=200)
+
+    worktree = await get_worktree_manager(db).get_for_session(execution_id)
+    try:
+        changeset = await change_service.aggregate_diff(db, execution_id)
+    except Exception:  # noqa: BLE001
+        changeset = None
+    reviews = await review_service.list_reviews(db, execution_id)
+    audits = list(
+        (
+            await db.execute(
+                select(CommandAudit)
+                .where(CommandAudit.execution_session_id == execution_id)
+                .order_by(CommandAudit.started_at.desc())
+                .limit(50)
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     base = ExecutionRead.model_validate(session)
     return ExecutionDetail(
@@ -129,5 +152,40 @@ async def get_execution_detail(db: AsyncSession, execution_id: UUID) -> Executio
                 "created_at": e.created_at.isoformat(),
             }
             for e in recent
+        ],
+        worktree=worktree.model_dump(mode="json") if worktree else None,
+        changeset=changeset,
+        reviews=[
+            {
+                "id": str(r.id),
+                "reviewer_agent": r.reviewer_agent,
+                "author_agents": r.author_agents,
+                "status": r.status,
+                "verdict": r.verdict,
+                "findings": r.findings,
+                "security_concerns": r.security_concerns,
+                "quality_notes": r.quality_notes,
+                "unintended_changes": r.unintended_changes,
+                "summary": r.summary,
+                "self_review_blocked": r.self_review_blocked,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+            }
+            for r in reviews
+        ],
+        command_audits=[
+            {
+                "id": str(a.id),
+                "argv": a.argv,
+                "cwd": a.cwd,
+                "status": a.status,
+                "exit_code": a.exit_code,
+                "stdout": a.stdout[-4000:] if a.stdout else "",
+                "stderr": a.stderr[-2000:] if a.stderr else "",
+                "denial_reason": a.denial_reason,
+                "started_at": a.started_at.isoformat() if a.started_at else None,
+                "finished_at": a.finished_at.isoformat() if a.finished_at else None,
+            }
+            for a in audits
         ],
     )

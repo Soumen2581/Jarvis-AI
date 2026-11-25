@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from app.models.project import Project
     from app.models.task import Task
     from app.models.worker_job import WorkerJob
+    from app.models.worktree import ExecutionWorktree
 
 
 class ExecutionSession(Base):
@@ -89,5 +90,11 @@ class ExecutionSession(Base):
     worker_jobs: Mapped[list[WorkerJob]] = relationship(
         "WorkerJob",
         back_populates="execution_session",
+        cascade="all, delete-orphan",
+    )
+    worktree: Mapped[ExecutionWorktree | None] = relationship(
+        "ExecutionWorktree",
+        back_populates="execution_session",
+        uselist=False,
         cascade="all, delete-orphan",
     )

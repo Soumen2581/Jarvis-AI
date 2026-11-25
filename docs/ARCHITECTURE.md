@@ -24,7 +24,9 @@ DevOS is a **monorepo** with two runtime apps and shared infrastructure:
 
 **Phase 3:** Project Intelligence — repository indexing, lexical retrieval, untrusted-context assembly, IntentRouter + tool-registry integration. Semantic embeddings reserved via `embedding_ref`.
 
-**Later phases:** sandboxed execution, quality engine, GitHub/tools, JARVIS core routing, proactive/voice/computer (gated).
+**Phase 4:** Autonomous Developer Engine — Git worktrees, allow-listed sandbox, real file ops under leases, changesets, independent review, rollback. Unrestricted shell remains disabled.
+
+**Later phases:** quality engine hardening, GitHub/tools, JARVIS core routing, proactive/voice/computer (gated), container sandbox adapter.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -195,6 +197,12 @@ Base: `/api/v1`
 | POST | `/projects/{id}/intelligence/runs/{run_id}/cancel` | Request cancel |
 | GET | `/projects/{id}/intelligence/chunks` | List indexed chunks |
 | GET | `/projects/{id}/intelligence/events` | Intelligence `system_events` |
+| POST | `/executions/{id}/review` | Start independent change review |
+| POST | `/executions/{id}/approve-changes` | Human approve worktree changes |
+| POST | `/executions/{id}/reject-changes` | Human reject worktree changes |
+| POST | `/executions/{id}/rollback` | Reset/cleanup isolated worktree |
+| GET | `/sandbox/status` | Sandbox adapter + allow-list |
+| GET | `/sandbox/worktrees` | Active isolated worktrees |
 
 ## 6. Agent communication design
 
@@ -253,7 +261,8 @@ Phase 1 only persists steps 0–partial-1 (project + task records).
 | **2.5** | JARVIS extensibility seams (interfaces, tools, memory scope, system events) |
 | **3** | Project intelligence + lexical retrieval (`ProjectIntelligence` interface) |
 | **3.x** | Semantic / embedding retrieval on `embedding_ref` |
-| **4** | Sandboxed worktree/shell execution behind leases/tools |
+| **4** | Autonomous worktrees + sandbox allow-list + review/rollback (ADR-005) |
+| **4.x** | Container/Firecracker sandbox adapter swap |
 | **5** | Quality engine + bounded repair |
 | **6** | GitHub/CI + external tool adapters |
 | **7** | Model budgets/fallback intelligence + Cursor packaging |

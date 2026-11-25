@@ -29,6 +29,7 @@ from app.models.usage import UsageEvent
 from app.schemas.execution import ExecutionCreate, ExecutionPlan
 from app.services import events as event_service
 from app.services import queue as queue_service
+from app.services import review as review_service
 from app.services.agents import get_agent, list_agents
 from app.services.dag import (
     DAGValidationError,
@@ -38,6 +39,7 @@ from app.services.dag import (
     validate_agent_assignments,
     validate_plan_dag,
 )
+from app.services.worktrees import WorktreeError, get_worktree_manager
 
 logger = get_logger("devos.orchestrator")
 
@@ -247,6 +249,38 @@ class Orchestrator:
         validate_plan_dag(plan)
         validate_agent_assignments(plan, {a.id for a in list_agents()})
 
+        project = await db.get(Project, session.project_id)
+        if project is None:
+            raise OrchestratorError("Project not found")
+
+        writes_enabled = session.mode == ExecutionMode.FULL.value
+        worktree_path = None
+        worktree_id = None
+
+        if writes_enabled:
+            if not project.local_path:
+                raise OrchestratorError(
+                    "FULL mode requires project.local_path pointing at a git repository"
+                )
+            try:
+                wt = await get_worktree_manager(db).create_worktree(
+                    project_id=project.id,
+                    execution_session_id=session.id,
+                    source_repo_path=project.local_path,
+                    base_branch=project.default_branch or "main",
+                )
+            except WorktreeError as exc:
+                raise OrchestratorError(f"Worktree creation failed: {exc}") from exc
+            worktree_path = wt.path
+            worktree_id = str(wt.id)
+            await event_service.emit_event(
+                db,
+                session_id=session.id,
+                event_type=AgentEventType.WORKTREE_CREATED,
+                message=f"Isolated worktree ready on branch {wt.branch_name}",
+                payload=wt.model_dump(mode="json"),
+            )
+
         # Materialize DAG into tasks + dependencies
         key_to_task: dict[str, Task] = {}
         for spec in plan.tasks:
@@ -266,7 +300,10 @@ class Orchestrator:
                     "files_read": spec.files_read,
                     "files_write": spec.files_write,
                     "rationale": spec.rationale,
-                    "phase2_writes_disabled": True,
+                    "phase2_writes_disabled": not writes_enabled,
+                    "writes_enabled": writes_enabled,
+                    "worktree_path": worktree_path,
+                    "worktree_id": worktree_id,
                 },
             )
             db.add(task)
@@ -292,6 +329,7 @@ class Orchestrator:
             session_id=session.id,
             event_type=AgentEventType.PLAN_APPROVED,
             message="Plan approved; DAG materialized",
+            payload={"writes_enabled": writes_enabled, "worktree_id": worktree_id},
         )
         await event_service.emit_event(
             db,
@@ -313,6 +351,9 @@ class Orchestrator:
             ExecutionStatus.COMPLETED.value,
             ExecutionStatus.FAILED.value,
             ExecutionStatus.REJECTED.value,
+            ExecutionStatus.ROLLED_BACK.value,
+            ExecutionStatus.CHANGES_APPROVED.value,
+            ExecutionStatus.AWAITING_CHANGE_REVIEW.value,
         }:
             return []
 
@@ -380,14 +421,28 @@ class Orchestrator:
         if statuses <= terminal_ok and TaskStatus.COMPLETED.value in statuses:
             session = await db.get(ExecutionSession, session_id)
             if session and session.status == ExecutionStatus.RUNNING.value:
-                session.status = ExecutionStatus.COMPLETED.value
-                session.completed_at = datetime.now(UTC)
-                await event_service.emit_event(
-                    db,
-                    session_id=session_id,
-                    event_type=AgentEventType.EXECUTION_COMPLETED,
-                    message="All tasks finished",
-                )
+                # FULL mode with writes → change review gate before completion
+                if session.mode == ExecutionMode.FULL.value:
+                    try:
+                        await review_service.start_review(db, execution_session_id=session_id)
+                    except review_service.ReviewError:
+                        session.status = ExecutionStatus.COMPLETED.value
+                        session.completed_at = datetime.now(UTC)
+                        await event_service.emit_event(
+                            db,
+                            session_id=session_id,
+                            event_type=AgentEventType.EXECUTION_COMPLETED,
+                            message="All tasks finished (no changeset for review)",
+                        )
+                else:
+                    session.status = ExecutionStatus.COMPLETED.value
+                    session.completed_at = datetime.now(UTC)
+                    await event_service.emit_event(
+                        db,
+                        session_id=session_id,
+                        event_type=AgentEventType.EXECUTION_COMPLETED,
+                        message="All tasks finished",
+                    )
                 await db.flush()
             return
 
@@ -418,6 +473,8 @@ class Orchestrator:
             ExecutionStatus.COMPLETED.value,
             ExecutionStatus.REJECTED.value,
             ExecutionStatus.CANCELLED.value,
+            ExecutionStatus.ROLLED_BACK.value,
+            ExecutionStatus.CHANGES_APPROVED.value,
         }:
             raise OrchestratorError("Execution already finished")
         session.status = ExecutionStatus.CANCELLED.value
@@ -440,6 +497,39 @@ class Orchestrator:
             message="Execution cancelled",
         )
         await db.flush()
+        return session
+
+    async def rollback_worktree(
+        self,
+        db: AsyncSession,
+        session: ExecutionSession,
+        *,
+        cleanup: bool = False,
+        allow_discard_uncommitted: bool = False,
+    ) -> ExecutionSession:
+        """Reset isolated worktree to baseline. Never touches the original checkout."""
+        mgr = get_worktree_manager(db)
+        info = await mgr.get_for_session(session.id)
+        if info is None:
+            raise OrchestratorError("No worktree for this execution")
+        try:
+            await mgr.rollback(info.id, force_discard=True)
+            await event_service.emit_event(
+                db,
+                session_id=session.id,
+                event_type=AgentEventType.WORKTREE_ROLLBACK,
+                message="Worktree rolled back to base commit",
+                payload={"worktree_id": str(info.id)},
+            )
+            if cleanup:
+                await mgr.cleanup(
+                    info.id, allow_discard_uncommitted=allow_discard_uncommitted
+                )
+            session.status = ExecutionStatus.ROLLED_BACK.value
+            session.completed_at = datetime.now(UTC)
+            await db.flush()
+        except WorktreeError as exc:
+            raise OrchestratorError(str(exc)) from exc
         return session
 
 

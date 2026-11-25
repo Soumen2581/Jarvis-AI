@@ -80,6 +80,10 @@ class ExecutionDetail(ExecutionRead):
     dependencies: list[dict[str, Any]] = Field(default_factory=list)
     agent_runs: list[dict[str, Any]] = Field(default_factory=list)
     recent_events: list[dict[str, Any]] = Field(default_factory=list)
+    worktree: dict[str, Any] | None = None
+    changeset: dict[str, Any] | None = None
+    reviews: list[dict[str, Any]] = Field(default_factory=list)
+    command_audits: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AgentEventRead(BaseModel):

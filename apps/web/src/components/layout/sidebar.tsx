@@ -22,7 +22,7 @@ const nav = [
   { href: "/projects", label: "Projects", icon: FolderGit2 },
   { href: "/tasks", label: "Tasks", icon: ListTodo },
   { href: "/agents", label: "Agents", icon: Bot },
-  { href: "/execution", label: "Live Execution", icon: Activity },
+  { href: "/execution", label: "Autonomous Dev", icon: Activity },
   { href: "/history", label: "Workflow History", icon: History },
   { href: "/memory", label: "Project Memory", icon: MemoryStick },
   { href: "/git", label: "Git Activity", icon: GitBranch },

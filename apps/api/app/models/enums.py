@@ -71,10 +71,39 @@ class ExecutionStatus(StrEnum):
     AWAITING_APPROVAL = "awaiting_approval"
     APPROVED = "approved"
     RUNNING = "running"
+    AWAITING_CHANGE_REVIEW = "awaiting_change_review"
+    CHANGES_APPROVED = "changes_approved"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
     REJECTED = "rejected"
+    ROLLED_BACK = "rolled_back"
+
+
+class WorktreeStatus(StrEnum):
+    PENDING = "pending"
+    ACTIVE = "active"
+    DIRTY = "dirty"
+    CLEANING = "cleaning"
+    REMOVED = "removed"
+    FAILED = "failed"
+
+
+class ChangeReviewStatus(StrEnum):
+    PENDING = "pending"
+    IN_REVIEW = "in_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class CommandAuditStatus(StrEnum):
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    TIMEOUT = "timeout"
+    CANCELLED = "cancelled"
+    DENIED = "denied"
 
 
 class ExecutionMode(StrEnum):
@@ -120,3 +149,18 @@ class AgentEventType(StrEnum):
     EXECUTION_FAILED = "execution.failed"
     EXECUTION_CANCELLED = "execution.cancelled"
     WORKER_HEARTBEAT = "worker.heartbeat"
+    WORKTREE_CREATED = "worktree.created"
+    WORKTREE_LOCKED = "worktree.locked"
+    WORKTREE_REMOVED = "worktree.removed"
+    WORKTREE_ROLLBACK = "worktree.rollback"
+    FILE_WRITTEN = "file.written"
+    FILE_DELETED = "file.deleted"
+    COMMAND_STARTED = "command.started"
+    COMMAND_FINISHED = "command.finished"
+    COMMAND_DENIED = "command.denied"
+    DIFF_GENERATED = "diff.generated"
+    REVIEW_STARTED = "review.started"
+    REVIEW_COMPLETED = "review.completed"
+    CHANGES_APPROVED = "changes.approved"
+    CHANGES_REJECTED = "changes.rejected"
+    HANDOFF = "agent.handoff"

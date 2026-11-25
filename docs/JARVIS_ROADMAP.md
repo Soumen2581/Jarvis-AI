@@ -104,7 +104,8 @@ This document is an architectural requirement for future work. It does **not** a
 | **2.5** ✅ | Extensibility seams for JARVIS | Interfaces, tools, scopes, event bus |
 | **3** ✅ | Project intelligence + lexical retrieval (embeddings reserved) | Memory Engine v1 |
 | **3.x** | Semantic embeddings / vector retrieval on `embedding_ref` | Memory Engine v1.1 |
-| **4** | Sandboxed worktree/shell execution behind leases/tools | Developer Engine execution |
+| **4** ✅ | Sandboxed worktree + autonomous coding behind leases/tools | Developer Engine execution |
+| **4.x** | Stronger container/Firecracker sandbox adapter | Hardened execution |
 | **5** | Quality engine + bounded repair | Developer autonomy |
 | **6** | GitHub/CI + external tool adapters | Tool Integration Engine |
 | **7** | Model budgets/fallback intelligence | Model Intelligence Engine |

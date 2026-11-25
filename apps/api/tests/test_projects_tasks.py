@@ -58,7 +58,7 @@ async def test_project_and_task_lifecycle(client: AsyncClient) -> None:
     data = overview.json()
     assert data["projects_total"] >= 1
     assert data["tasks_total"] >= 1
-    assert data["agents_defined"] == 12
+    assert data["agents_defined"] == 13
     assert data["database_ok"] is True
 
 
@@ -76,7 +76,8 @@ async def test_agents_catalog(client: AsyncClient) -> None:
     response = await client.get("/api/v1/agents")
     assert response.status_code == 200
     agents = response.json()
-    assert len(agents) == 12
+    assert len(agents) == 13
+    assert any(a["id"] == "software_developer" for a in agents)
     ids = {a["id"] for a in agents}
     assert "backend_developer" in ids
     assert "code_reviewer" in ids

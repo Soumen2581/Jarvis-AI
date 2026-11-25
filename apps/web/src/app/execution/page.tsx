@@ -28,13 +28,19 @@ export default async function ExecutionPage() {
   }
 
   const active = executions.filter((e) =>
-    ["planning", "awaiting_approval", "approved", "running"].includes(e.status),
+    [
+      "planning",
+      "awaiting_approval",
+      "approved",
+      "running",
+      "awaiting_change_review",
+    ].includes(e.status),
   );
 
   return (
     <Shell
-      title="Live Execution"
-      description="Submit a development request, approve the AI plan, and watch the DAG execute."
+      title="Autonomous Development"
+      description="Plan → isolated worktree → real agent file changes → diff/review → approve or rollback. Original repos stay untouched until an explicit integration step."
     >
       <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
         <Card>

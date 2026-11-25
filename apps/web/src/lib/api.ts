@@ -140,6 +140,46 @@ export type ExecutionDetail = ExecutionSession & {
     payload: Record<string, unknown>;
     created_at: string;
   }>;
+  worktree?: {
+    id: string;
+    path: string;
+    branch_name: string;
+    base_commit: string | null;
+    status: string;
+    locked: boolean;
+    has_uncommitted_changes: boolean;
+    source_repo_path: string;
+  } | null;
+  changeset?: {
+    files_added: number;
+    files_modified: number;
+    files_deleted: number;
+    changed_files: Array<{ path: string; action: string }>;
+    diff_text: string;
+    changesets?: Array<Record<string, unknown>>;
+  } | null;
+  reviews?: Array<{
+    id: string;
+    reviewer_agent: string;
+    author_agents: string[];
+    status: string;
+    verdict: string | null;
+    findings: string[];
+    security_concerns: string[];
+    quality_notes: string[];
+    summary: string | null;
+    self_review_blocked: boolean;
+  }>;
+  command_audits?: Array<{
+    id: string;
+    argv: string[];
+    cwd: string;
+    status: string;
+    exit_code: number | null;
+    stdout: string;
+    stderr: string;
+    denial_reason: string | null;
+  }>;
 };
 
 export type AgentEvent = {
@@ -264,10 +304,31 @@ export const api = {
       request<ExecutionSession>(`/api/v1/executions/${id}/cancel`, {
         method: "POST",
       }),
+    review: (id: string) =>
+      request<ExecutionDetail>(`/api/v1/executions/${id}/review`, {
+        method: "POST",
+      }),
+    approveChanges: (id: string) =>
+      request<ExecutionDetail>(`/api/v1/executions/${id}/approve-changes`, {
+        method: "POST",
+      }),
+    rejectChanges: (id: string) =>
+      request<ExecutionDetail>(`/api/v1/executions/${id}/reject-changes`, {
+        method: "POST",
+      }),
+    rollback: (id: string, cleanup = false) =>
+      request<ExecutionDetail>(
+        `/api/v1/executions/${id}/rollback?cleanup=${cleanup}&allow_discard_uncommitted=${cleanup}`,
+        { method: "POST" },
+      ),
     events: (id: string, after = 0) =>
       request<AgentEvent[]>(`/api/v1/executions/${id}/events?after=${after}`),
     streamUrl: (id: string, after = 0) =>
       `${API_URL}/api/v1/executions/${id}/stream?after=${after}`,
+  },
+  sandbox: {
+    status: () => request<Record<string, unknown>>("/api/v1/sandbox/status"),
+    worktrees: () => request<Array<Record<string, unknown>>>("/api/v1/sandbox/worktrees"),
   },
 };
 
