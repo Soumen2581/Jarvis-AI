@@ -1,0 +1,15 @@
+---
+description: DevOS project engineering rules
+alwaysApply: true
+---
+
+# DevOS rules
+
+- Phase scope matters: do not fake agent execution or hardcode dashboard metrics.
+- Prefer extending existing modules (orchestrator, agents, memory, execution) over one-off scripts.
+- Never commit secrets. Use `.env` / environment variables.
+- Never push to `main` by default; prefer branches and pull requests.
+- Destructive DB ops, production deploys, secret changes, force pushes require explicit approval.
+- Keep AI providers behind `app/ai` abstractions.
+- Dashboard data must come from the API / database.
+- Document meaningful architecture decisions in `docs/`.

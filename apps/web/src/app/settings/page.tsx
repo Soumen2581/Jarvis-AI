@@ -1,0 +1,103 @@
+import { Shell } from "@/components/layout/shell";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { API_URL, api, type AIStatus } from "@/lib/api";
+
+
+export default async function SettingsPage() {
+  let ai: AIStatus | null = null;
+  let ready: {
+    status: string;
+    database: { ok: boolean; error: string | null };
+    redis: { ok: boolean };
+  } | null = null;
+  let error: string | null = null;
+
+  try {
+    [ai, ready] = await Promise.all([api.aiStatus(), api.healthReady()]);
+  } catch (err) {
+    error = err instanceof Error ? err.message : "Failed to load settings";
+  }
+
+  return (
+    <Shell
+      title="Settings"
+      description="Environment connectivity and AI provider configuration."
+    >
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader title="API connection" />
+          <CardBody className="space-y-2 text-sm">
+            <div className="flex justify-between gap-3">
+              <span>NEXT_PUBLIC_API_URL</span>
+              <code className="font-mono text-xs text-slate-600">{API_URL}</code>
+            </div>
+            {ready ? (
+              <>
+                <div className="flex justify-between">
+                  <span>Readiness</span>
+                  <Badge variant={ready.status === "ready" ? "success" : "warning"}>
+                    {ready.status}
+                  </Badge>
+                </div>
+                <div className="flex justify-between">
+                  <span>Database</span>
+                  <Badge variant={ready.database.ok ? "success" : "danger"}>
+                    {ready.database.ok ? "ok" : ready.database.error ?? "error"}
+                  </Badge>
+                </div>
+                <div className="flex justify-between">
+                  <span>Redis</span>
+                  <Badge variant={ready.redis.ok ? "success" : "danger"}>
+                    {ready.redis.ok ? "ok" : "error"}
+                  </Badge>
+                </div>
+              </>
+            ) : (
+              <p className="text-rose-600">{error}</p>
+            )}
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader title="AI providers" description="Keys stay in server env — never in the browser." />
+          <CardBody className="space-y-3 text-sm">
+            {ai?.providers.map((provider) => (
+              <div key={provider.provider} className="rounded-md border border-slate-200 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium capitalize">{provider.provider}</span>
+                  <Badge variant={provider.configured ? "success" : "warning"}>
+                    {provider.configured ? "ready" : "not configured"}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">{provider.message}</p>
+                {provider.default_model ? (
+                  <p className="mt-1 font-mono text-xs text-slate-600">{provider.default_model}</p>
+                ) : null}
+              </div>
+            ))}
+            {ai ? (
+              <p className="text-xs text-slate-500">
+                Daily budget ${ai.daily_budget_usd.toFixed(2)} · timeout {ai.request_timeout_seconds}s
+              </p>
+            ) : null}
+          </CardBody>
+        </Card>
+
+        <Card className="lg:col-span-2">
+          <CardHeader title="Autonomy & safety defaults" />
+          <CardBody className="space-y-2 text-sm text-slate-700">
+            <p>Level 1: Suggest changes and wait for approval.</p>
+            <p>Level 2: Plan and implement, require approval before committing.</p>
+            <p>Level 3: Implement, test, review, and open a pull request automatically.</p>
+            <p>Level 4: Execute approved maintenance workflows autonomously.</p>
+            <p className="text-xs text-slate-500">
+              Always require explicit approval for destructive DB ops, production deploys, secret
+              changes, branch/repo deletion, force pushes, and irreversible external actions.
+            </p>
+          </CardBody>
+        </Card>
+      </div>
+    </Shell>
+  );
+}
