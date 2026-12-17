@@ -26,12 +26,14 @@ type StreamPhase = string | null;
 export function AssistantConsole({
   projects,
   initialPrompt = "",
+  initialConversationId,
 }: {
   projects: Project[];
   initialPrompt?: string;
+  initialConversationId?: string;
 }) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(initialConversationId ?? null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
   const [draft, setDraft] = useState(initialPrompt);
@@ -43,6 +45,15 @@ export function AssistantConsole({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const lastRequestId = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const syncConversationUrl = useCallback((id: string | null) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("c", id);
+    else url.searchParams.delete("c");
+    window.history.replaceState({}, "", url.toString());
+  }, []);
 
   const copyMessage = useCallback(async (id: string, text: string) => {
     try {
@@ -67,15 +78,53 @@ export function AssistantConsole({
   const loadConversation = useCallback(async (id: string) => {
     const conv = await api.assistant.getConversation(id);
     setActiveId(conv.id);
+    syncConversationUrl(conv.id);
     setMessages(conv.messages || []);
-  }, []);
+  }, [syncConversationUrl]);
 
   useEffect(() => {
-    void refreshList().catch((err) =>
-      setError(err instanceof Error ? err.message : "Failed to list conversations"),
-    );
-    void refreshInbox().catch(() => null);
-  }, [refreshList, refreshInbox]);
+    if (!initialConversationId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const conv = await api.assistant.getConversation(initialConversationId);
+        if (cancelled) return;
+        setActiveId(conv.id);
+        syncConversationUrl(conv.id);
+        setMessages(conv.messages || []);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to restore conversation");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialConversationId, syncConversationUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const rows = await api.assistant.listConversations(projectId || undefined);
+        if (!cancelled) setConversations(rows);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to list conversations");
+        }
+      }
+      try {
+        const data = await api.assistant.inbox(projectId || undefined);
+        if (!cancelled) setInbox(data);
+      } catch {
+        // ignore inbox refresh failure on initial load
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -88,6 +137,7 @@ export function AssistantConsole({
         project_id: projectId || undefined,
       });
       setActiveId(conv.id);
+      syncConversationUrl(conv.id);
       setMessages([]);
       await refreshList();
     } catch (err) {
@@ -101,6 +151,7 @@ export function AssistantConsole({
       project_id: projectId || undefined,
     });
     setActiveId(conv.id);
+    syncConversationUrl(conv.id);
     await refreshList();
     return conv.id;
   }
@@ -134,6 +185,10 @@ export function AssistantConsole({
     setMessages((prev) => [...prev, optimisticUser]);
     setDraft("");
 
+    const streamMsgId = `local-stream-${uid()}`;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       const conversationId = await ensureConversation();
       const res = await fetch(
@@ -141,6 +196,8 @@ export function AssistantConsole({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          signal: controller.signal,
           body: JSON.stringify({
             text,
             client_request_id: clientRequestId,
@@ -157,6 +214,7 @@ export function AssistantConsole({
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let streamStarted = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -175,6 +233,36 @@ export function AssistantConsole({
           const parsed = JSON.parse(data) as Record<string, unknown>;
           if (event === "status") {
             setPhase(String(parsed.phase ?? "working"));
+          } else if (event === "delta") {
+            const token = typeof parsed.delta === "string" ? parsed.delta : "";
+            if (!token) continue;
+            if (!streamStarted) {
+              streamStarted = true;
+              const placeholder: ConversationMessage = {
+                id: streamMsgId,
+                sequence: optimisticUser.sequence + 1,
+                role: "assistant",
+                content: token,
+                status: "streaming",
+                requires_approval: false,
+                pending_action: {},
+                intent_route: {},
+                memory_titles: [],
+                voice_turn_id: null,
+                execution_session_id: null,
+                recommendation_id: null,
+                error: null,
+                runtime: typeof parsed.runtime === "string" ? parsed.runtime : null,
+                model: typeof parsed.model === "string" ? parsed.model : null,
+                created_at: new Date().toISOString(),
+                finished_at: null,
+              };
+              setMessages((prev) => [...prev, placeholder]);
+            } else {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === streamMsgId ? { ...m, content: m.content + token } : m)),
+              );
+            }
           } else if (event === "message") {
             await loadConversation(conversationId);
             lastRequestId.current = null;
@@ -189,11 +277,26 @@ export function AssistantConsole({
       await refreshList();
       await refreshInbox();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Send failed");
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === streamMsgId ? { ...m, status: "cancelled" } : m)),
+        );
+      } else {
+        setMessages((prev) => prev.filter((m) => m.id !== streamMsgId));
+        setError(err instanceof Error ? err.message : "Send failed");
+      }
     } finally {
+      abortRef.current = null;
       setBusy(false);
       setPhase(null);
     }
+  }
+
+  function stopStreaming() {
+    abortRef.current?.abort();
+    void api.jarvis.interrupt().catch(() => null);
+    setBusy(false);
+    setPhase(null);
   }
 
   async function approveExecution(executionId: string) {
@@ -314,6 +417,12 @@ export function AssistantConsole({
                   <span>{m.role}</span>
                   {m.status !== "completed" ? <Badge variant="warning">{m.status}</Badge> : null}
                   {m.requires_approval ? <Badge variant="info">Needs approval</Badge> : null}
+                  {m.role === "assistant" && m.runtime ? (
+                    <Badge variant="info">
+                      {m.runtime}
+                      {m.model ? ` · ${m.model}` : ""}
+                    </Badge>
+                  ) : null}
                   {m.role === "assistant" && m.intent_route?.action ? (
                     <Badge variant="muted">
                       {String(m.intent_route.action)}
@@ -451,12 +560,9 @@ export function AssistantConsole({
                 type="button"
                 variant="secondary"
                 disabled={!busy}
-                onClick={() => {
-                  setBusy(false);
-                  setPhase(null);
-                }}
+                onClick={stopStreaming}
               >
-                Stop UI wait
+                Stop
               </Button>
               <Button
                 type="button"

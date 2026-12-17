@@ -260,16 +260,32 @@ async def stream_hermes_run_events(
     last_event_id = request.headers.get("Last-Event-ID")
 
     async def _gen() -> AsyncIterator[str]:
+        terminal = False
+        hub = get_event_hub()
         try:
             async for event_name, data in client.stream_run_events(run_id, last_event_id=last_event_id):
                 if await request.is_disconnected():
                     break
                 mapped_name, mapped_payload = publish_hermes_event(data, event_name_hint=event_name)
+                if mapped_name in {"agent.completed", "agent.error", "agent.cancelled"}:
+                    terminal = True
                 yield f"event: {mapped_name}\ndata: {json.dumps(mapped_payload)}\n\n"
         except HermesError as exc:
+            terminal = True
             err_payload = {"runtime": "hermes", "run_id": run_id, "error": str(exc)}
-            get_event_hub().set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
+            hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
             yield f"event: agent.error\ndata: {json.dumps(err_payload)}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            terminal = True
+            err_payload = {"runtime": "hermes", "run_id": run_id, "error": str(exc)}
+            hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
+            yield f"event: agent.error\ndata: {json.dumps(err_payload)}\n\n"
+        finally:
+            if not terminal and hub.orb_state in {
+                AssistantOrbState.PROCESSING,
+                AssistantOrbState.REASONING,
+            }:
+                hub.set_orb_state(AssistantOrbState.IDLE)
 
     return StreamingResponse(
         _gen(),

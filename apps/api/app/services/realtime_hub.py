@@ -58,6 +58,7 @@ class JarvisEventHub:
         self._history: deque[HubEvent] = deque(maxlen=history_size)
         self._subscribers: set[asyncio.Queue[HubEvent]] = set()
         self.orb_state: AssistantOrbState = AssistantOrbState.IDLE
+        self.orb_detail: str | None = None
         self.last_voice_heartbeat: datetime | None = None
         self.active_conversation_id: str | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
@@ -102,9 +103,10 @@ class JarvisEventHub:
         audio_level: float | None = None,
     ) -> HubEvent:
         self.orb_state = state
+        self.orb_detail = detail if state not in {AssistantOrbState.IDLE, AssistantOrbState.OFFLINE} else None
         payload: dict[str, Any] = {"state": state.value}
-        if detail is not None:
-            payload["detail"] = detail
+        if self.orb_detail is not None:
+            payload["detail"] = self.orb_detail
         if audio_level is not None:
             payload["audio_level"] = audio_level
         return self.publish("assistant.state", payload)
@@ -157,11 +159,14 @@ class JarvisEventHub:
         queue: asyncio.Queue[HubEvent] = asyncio.Queue(maxsize=64)
         self._subscribers.add(queue)
         try:
-            # Always emit an initial snapshot of the current orb state
+            # Always emit an initial snapshot of the current orb state (including detail when active)
+            snap_data: dict[str, Any] = {"state": self.orb_state.value, "snapshot": True}
+            if self.orb_detail is not None:
+                snap_data["detail"] = self.orb_detail
             snapshot = HubEvent(
                 id=self._seq,
                 event="assistant.state",
-                data={"state": self.orb_state.value, "snapshot": True},
+                data=snap_data,
             )
             yield snapshot.to_sse()
             for missed in self.replay_since(last_event_id):
@@ -182,6 +187,7 @@ class JarvisEventHub:
         self._history.clear()
         self._subscribers.clear()
         self.orb_state = AssistantOrbState.IDLE
+        self.orb_detail = None
         self.last_voice_heartbeat = None
         self.active_conversation_id = None
         self._cancel_events.clear()

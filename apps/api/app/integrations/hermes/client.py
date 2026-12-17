@@ -65,6 +65,23 @@ def session_key_for_conversation(conversation_id: str | None) -> str | None:
     return f"devos-conv-{cleaned}" if cleaned else None
 
 
+def check_hermes_completion_error(data: dict[str, Any]) -> str | None:
+    """Detect upstream provider failures encoded inside an HTTP 200 Hermes completion payload."""
+    hermes_meta = data.get("hermes")
+    if isinstance(hermes_meta, dict) and hermes_meta.get("failed"):
+        err = hermes_meta.get("error")
+        if err:
+            return str(err)
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0]
+        if isinstance(first, dict) and first.get("finish_reason") == "error":
+            msg = first.get("message") or first.get("delta") or {}
+            content = msg.get("content") if isinstance(msg, dict) else None
+            return str(content or "Hermes provider reported finish_reason=error")
+    return None
+
+
 class HermesClient:
     """Adapter around Hermes Agent's official REST + SSE API server."""
 
@@ -203,7 +220,7 @@ class HermesClient:
             body["temperature"] = temperature
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
-        return dict(
+        data = dict(
             await self._request_json(
                 "POST",
                 "/v1/chat/completions",
@@ -211,6 +228,10 @@ class HermesClient:
                 session_key=session_key,
             )
         )
+        err = check_hermes_completion_error(data)
+        if err:
+            raise HermesError(err, status_code=502)
+        return data
 
     async def chat_completions_stream(
         self,

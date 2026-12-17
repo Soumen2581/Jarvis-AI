@@ -250,3 +250,104 @@ def test_hermes_api_routes_when_disabled() -> None:
         assert run_resp.status_code == 503
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_hermes_completion_error_detected_inside_http_200() -> None:
+    def err_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-err",
+                "model": "jarvis-hermes",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "bad"}, "finish_reason": "error"}],
+                "hermes": {"completed": False, "failed": True, "error": "HTTP 400: model is required"},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        base_url="http://127.0.0.1:8642",
+        transport=httpx.MockTransport(err_handler),
+    ) as mock_http:
+        client = HermesClient(base_url="http://127.0.0.1:8642", api_key="k", client=mock_http)
+        with pytest.raises(HermesError, match="model is required"):
+            await client.chat_completions(messages=[{"role": "user", "content": "hi"}])
+
+
+@pytest.mark.asyncio
+async def test_orb_hub_snapshot_includes_detail_and_lifecycle() -> None:
+    import json
+
+    hub = JarvisEventHub()
+    hub.set_orb_state(AssistantOrbState.PROCESSING, detail="hermes · routing")
+    gen = hub.subscribe(heartbeat_seconds=1.0)
+    first_chunk = await anext(gen)
+    await gen.aclose()
+    data_line = next(line[5:].strip() for line in first_chunk.splitlines() if line.startswith("data:"))
+    snap = json.loads(data_line)
+    assert snap["snapshot"] is True
+    assert snap["state"] == "processing"
+    assert snap["detail"] == "hermes · routing"
+
+    for state in (
+        AssistantOrbState.REASONING,
+        AssistantOrbState.EXECUTING_TOOL,
+        AssistantOrbState.INTERRUPTED,
+        AssistantOrbState.ERROR,
+        AssistantOrbState.IDLE,
+    ):
+        hub.set_orb_state(state, detail=f"step:{state.value}")
+        assert hub.orb_state == state
+    assert hub.orb_detail is None
+
+
+@pytest.mark.asyncio
+async def test_assistant_service_answer_routes_to_hermes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from uuid import uuid4
+
+    from app.services.assistant import AssistantService
+    from app.services.realtime_hub import get_event_hub
+
+    seen_headers: dict[str, str] = {}
+
+    def ok_handler(req: httpx.Request) -> httpx.Response:
+        seen_headers.update({k.lower(): v for k, v in req.headers.items()})
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-1",
+                "model": "jarvis-hermes",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "I am JARVIS on Hermes."}, "finish_reason": "stop"}],
+            },
+        )
+
+    monkeypatch.setenv("JARVIS_AGENT_RUNTIME", "hermes")
+    monkeypatch.setenv("HERMES_ENABLED", "true")
+    monkeypatch.setenv("HERMES_API_KEY", "test-hermes-key")
+    get_settings.cache_clear()
+    try:
+        async with httpx.AsyncClient(
+            base_url="http://127.0.0.1:8642",
+            transport=httpx.MockTransport(ok_handler),
+        ) as mock_http:
+            hc = HermesClient(base_url="http://127.0.0.1:8642", api_key="test-hermes-key", client=mock_http)
+            svc = AssistantService(db=None, hermes_client=hc)  # type: ignore[arg-type]
+            cid = uuid4()
+            reply = await svc._answer(
+                text="Identify yourself",
+                history="",
+                memory_note="",
+                hint="action=conversation.reply",
+                conversation_id=cid,
+            )
+            assert reply == "I am JARVIS on Hermes."
+            assert seen_headers["x-hermes-session-key"] == f"devos-conv-{cid}"
+            assert svc._last_answer_meta == {
+                "runtime": "hermes",
+                "model": "jarvis-hermes",
+                "session_key": f"devos-conv-{cid}",
+            }
+            assert get_event_hub().orb_state == AssistantOrbState.REASONING
+    finally:
+        get_settings.cache_clear()
+        get_event_hub().reset()

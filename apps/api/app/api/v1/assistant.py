@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, computed_field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,12 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import AuthPrincipal, assert_project_access, require_operator
 from app.db.session import get_db
 from app.models.project import Project
+from app.schemas.jarvis_platform import AssistantOrbState
 from app.services.assistant import (
     AssistantForbidden,
     AssistantNotFound,
     AssistantValidationError,
     get_assistant_service,
 )
+from app.services.realtime_hub import get_event_hub
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
@@ -73,6 +76,24 @@ class MessageRead(BaseModel):
     @property
     def keyword_fallback(self) -> bool:
         return bool((self.extra_data or {}).get("keyword_fallback"))
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def runtime(self) -> str | None:
+        val = (self.extra_data or {}).get("runtime")
+        return str(val) if val is not None else None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def model(self) -> str | None:
+        val = (self.extra_data or {}).get("model")
+        return str(val) if val is not None else None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def session_key(self) -> str | None:
+        val = (self.extra_data or {}).get("session_key")
+        return str(val) if val is not None else None
 
 
 class ConversationRead(BaseModel):
@@ -201,6 +222,7 @@ async def archive_conversation(
 async def post_message(
     conversation_id: UUID,
     payload: MessageCreate,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     principal: AuthPrincipal = Depends(require_operator),
 ):
@@ -219,6 +241,7 @@ async def post_message(
 
     if payload.stream:
         async def event_gen():
+            hub = get_event_hub()
             try:
                 async for item in service.stream_message(
                     conversation_id,
@@ -228,8 +251,22 @@ async def post_message(
                     client_request_id=payload.client_request_id,
                     confirm_execution=payload.confirm_execution,
                 ):
+                    if await request.is_disconnected():
+                        if hub.orb_state in {
+                            AssistantOrbState.PROCESSING,
+                            AssistantOrbState.REASONING,
+                        }:
+                            hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail="client disconnected")
+                        break
                     yield f"event: {item['event']}\ndata: {json.dumps(item['data'])}\n\n"
+            except asyncio.CancelledError:
+                hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail="stream cancelled")
+                raise
             except AssistantValidationError as exc:
+                hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
+                yield f"event: error\ndata: {json.dumps({'detail': str(exc)})}\n\n"
+            except Exception as exc:  # noqa: BLE001
+                hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
                 yield f"event: error\ndata: {json.dumps({'detail': str(exc)})}\n\n"
 
         return StreamingResponse(

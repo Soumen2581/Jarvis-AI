@@ -168,6 +168,9 @@ export type ConversationMessage = {
   context_sources?: AssistantContextSource[];
   memory_retrieval_mode?: string | null;
   keyword_fallback?: boolean;
+  runtime?: string | null;
+  model?: string | null;
+  session_key?: string | null;
   extra_data?: Record<string, unknown>;
 };
 
