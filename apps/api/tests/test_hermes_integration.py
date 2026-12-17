@@ -351,3 +351,73 @@ async def test_assistant_service_answer_routes_to_hermes(monkeypatch: pytest.Mon
     finally:
         get_settings.cache_clear()
         get_event_hub().reset()
+
+
+def test_internal_memory_propose_enforces_scope_and_never_auto_approves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.db.session import get_db
+    from app.services import memory as memory_service
+
+    captured: dict[str, object] = {}
+
+    async def fake_ingest(_db, **kwargs):  # type: ignore[no-untyped-def]
+        captured.update(kwargs)
+        return SimpleNamespace(id=uuid4(), title=kwargs["title"], status="candidate")
+
+    async def fake_db():  # type: ignore[no-untyped-def]
+        yield None
+
+    monkeypatch.setattr(memory_service, "ingest_candidate", fake_ingest)
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None,
+        DEVOS_ENV="test",
+        DEVOS_AUTH_REQUIRED=False,
+        DEVOS_INTERNAL_TOOL_TOKEN="tok-123",
+    )
+    app.dependency_overrides[get_db] = fake_db
+    try:
+        client = TestClient(app)
+        hdrs = {"X-DevOS-Internal-Token": "tok-123"}
+
+        # Global scope denied with 403 (never 500)
+        r_global = client.post(
+            "/api/v1/jarvis/internal/memory/propose",
+            headers=hdrs,
+            json={"title": "Pref", "content": "Concise", "scope": "global"},
+        )
+        assert r_global.status_code == 403
+
+        # Project scope without project_id rejected with 422 (never 500)
+        r_noproj = client.post(
+            "/api/v1/jarvis/internal/memory/propose",
+            headers=hdrs,
+            json={"title": "Pref", "content": "Concise", "scope": "project"},
+        )
+        assert r_noproj.status_code == 422
+
+        # Valid project-scoped proposal ignores injected approve_global/status bypass fields
+        pid = str(uuid4())
+        r_ok = client.post(
+            "/api/v1/jarvis/internal/memory/propose",
+            headers=hdrs,
+            json={
+                "title": "Response style",
+                "content": "I prefer concise technical explanations.",
+                "category": "personal_preference",
+                "project_id": pid,
+                "source": "hermes:mcp",
+                "approve_global": True,
+                "status": "approved",
+            },
+        )
+        assert r_ok.status_code == 201
+        assert r_ok.json()["approved"] is False
+        assert r_ok.json()["status"] == "candidate"
+        assert captured["approve_global"] is False
+        assert captured["extra_data"] == {"proposed_by": "hermes_mcp_tool"}
+    finally:
+        app.dependency_overrides.clear()

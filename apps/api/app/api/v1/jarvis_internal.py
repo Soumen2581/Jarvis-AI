@@ -11,13 +11,14 @@ import hmac
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.router import ModelRouter, get_model_router
 from app.core.auth import AuthPrincipal, get_current_principal
 from app.core.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.db.session import get_db
 from app.models.enums import MemoryCategory, MemoryScope, MemoryStatus
 from app.schemas.jarvis_platform import RuntimeHealthResponse, SystemTelemetry
@@ -25,28 +26,59 @@ from app.services import memory as memory_service
 from app.services.model_routing import ModelCatalogResponse, discover_models
 from app.services.system_health import collect_runtime_health, collect_system_telemetry
 
+logger = get_logger("devos.jarvis.internal")
 router = APIRouter(prefix="/jarvis/internal", tags=["jarvis-internal-tools"])
 
 
 async def require_internal_tool_caller(
+    request: Request,
     settings: Settings = Depends(get_settings),
     x_internal_token: str | None = Header(default=None, alias="X-DevOS-Internal-Token"),
     principal: AuthPrincipal = Depends(get_current_principal),
 ) -> AuthPrincipal:
-    """Authorize OpenJarvis internal tool callers via dedicated token or operator role."""
+    """Authorize internal tool callers (Hermes MCP / OpenJarvis) via dedicated token or operator role."""
     configured = (settings.internal_tool_token or "").strip()
+    tool_path = request.url.path
     if configured:
         if x_internal_token and hmac.compare_digest(x_internal_token.strip(), configured):
+            logger.info(
+                "jarvis_internal_tool_allowed",
+                path=tool_path,
+                auth="internal_token",
+                role=principal.role,
+                user_id=str(principal.user_id) if principal.user_id else None,
+            )
             return principal
+        logger.warning(
+            "jarvis_internal_tool_denied",
+            path=tool_path,
+            reason="invalid_or_missing_internal_token",
+            role=principal.role,
+            remote=request.client.host if request.client else None,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Valid X-DevOS-Internal-Token required for internal tool endpoints.",
         )
     if not principal.is_operator:
+        logger.warning(
+            "jarvis_internal_tool_denied",
+            path=tool_path,
+            reason="operator_role_required",
+            role=principal.role,
+            remote=request.client.host if request.client else None,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Operator role required for internal tool endpoints.",
         )
+    logger.info(
+        "jarvis_internal_tool_allowed",
+        path=tool_path,
+        auth="operator_role",
+        role=principal.role,
+        user_id=str(principal.user_id) if principal.user_id else None,
+    )
     return principal
 
 
@@ -129,20 +161,48 @@ async def internal_memory_propose(
     caller: AuthPrincipal = Depends(require_internal_tool_caller),
 ) -> dict[str, Any]:
     """Submit a *pending* (unapproved) memory candidate — never auto-approved."""
-    entry = await memory_service.ingest_candidate(
-        db,
-        project_id=payload.project_id,
-        scope=payload.scope,
-        category=payload.category,
-        title=payload.title,
-        content=payload.content,
-        source=payload.source,
-        source_ref=payload.source_ref,
-        confidence=payload.confidence,
-        approve_global=False,
-        created_by_id=caller.user_id,
-        extra_data={"proposed_by": "openjarvis_internal_tool"},
-    )
+    if payload.scope == MemoryScope.GLOBAL:
+        logger.warning(
+            "jarvis_internal_tool_denied",
+            path="/api/v1/jarvis/internal/memory/propose",
+            reason="global_scope_requires_user_approval",
+            role=caller.role,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Global memory requires explicit user approval (approve_global=true); propose project-scoped memory with a project_id instead.",
+        )
+    if payload.scope == MemoryScope.PROJECT and payload.project_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="project_id is required for project-scoped memory proposals.",
+        )
+    try:
+        entry = await memory_service.ingest_candidate(
+            db,
+            project_id=payload.project_id,
+            scope=payload.scope,
+            category=payload.category,
+            title=payload.title,
+            content=payload.content,
+            source=payload.source,
+            source_ref=payload.source_ref,
+            confidence=payload.confidence,
+            approve_global=False,
+            created_by_id=caller.user_id,
+            extra_data={
+                "proposed_by": (
+                    "hermes_mcp_tool"
+                    if payload.source.startswith("hermes")
+                    else "openjarvis_internal_tool"
+                )
+            },
+        )
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc)[:400],
+        ) from exc
     return {
         "id": str(entry.id),
         "title": entry.title,
