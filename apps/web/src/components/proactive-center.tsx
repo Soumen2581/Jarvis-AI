@@ -120,7 +120,7 @@ export function ProactiveCenter({
 
   return (
     <div className="space-y-4">
-      {error ? <p className="text-sm text-rose-600">{error}</p> : null}
+      {error ? <p className="text-sm text-rose-300">{error}</p> : null}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card>
@@ -191,7 +191,7 @@ export function ProactiveCenter({
             </div>
             <ul className="space-y-2">
               {schedules.map((s) => (
-                <li key={s.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-200 p-2 text-sm">
+                <li key={s.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-400/15 p-2 text-sm">
                   <Badge variant={s.paused ? "warning" : s.enabled ? "success" : "muted"}>
                     {s.paused ? "paused" : s.enabled ? "active" : "off"}
                   </Badge>
@@ -253,7 +253,7 @@ export function ProactiveCenter({
           <CardHeader title="Recent events" description="Deduped, checkpointed" />
           <CardBody className="max-h-80 space-y-2 overflow-auto">
             {events.map((e) => (
-              <div key={e.id} className="rounded border border-slate-200 p-2 text-xs">
+              <div key={e.id} className="rounded border border-slate-400/15 p-2 text-xs">
                 <div className="flex gap-2">
                   <Badge variant={e.processed ? "success" : "warning"}>
                     {e.processed ? "processed" : "pending"}
@@ -274,13 +274,13 @@ export function ProactiveCenter({
           <CardHeader title="Recommendations" description="Provenance required" />
           <CardBody className="max-h-80 space-y-2 overflow-auto">
             {recommendations.map((r) => (
-              <div key={r.id} className="rounded border border-slate-200 p-2 text-xs">
+              <div key={r.id} className="rounded border border-slate-400/15 p-2 text-xs">
                 <div className="flex gap-2">
                   <Badge variant="info">{r.priority}</Badge>
                   {r.requires_approval ? <Badge variant="warning">approval</Badge> : null}
                 </div>
                 <p className="mt-1 font-medium">{r.title}</p>
-                <p className="mt-1 line-clamp-3 text-slate-600">{r.summary}</p>
+                <p className="mt-1 line-clamp-3 text-slate-400">{r.summary}</p>
                 <p className="mt-1 text-[10px] text-slate-400">
                   {(r.provenance as { rationale?: string })?.rationale || "provenance attached"}
                 </p>
@@ -308,7 +308,7 @@ export function ProactiveCenter({
           <CardHeader title="Notifications" description="In-app only (email/push/voice not active)" />
           <CardBody className="max-h-80 space-y-2 overflow-auto">
             {notifications.map((n) => (
-              <div key={n.id} className="rounded border border-slate-200 p-2 text-xs">
+              <div key={n.id} className="rounded border border-slate-400/15 p-2 text-xs">
                 <div className="flex gap-2">
                   <Badge variant={n.read ? "muted" : "info"}>{n.read ? "read" : "unread"}</Badge>
                   <Badge variant="default">{n.category}</Badge>

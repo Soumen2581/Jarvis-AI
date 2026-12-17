@@ -106,6 +106,12 @@ export function CommandOverview({
   const tel = health?.telemetry;
   const services: JarvisServiceStatus[] = health?.services ?? [];
 
+  const effectiveOrbState = !connected
+    ? (health ? health.orb_state : "offline")
+    : orbState === "idle" && health && (health.orb_state === "offline" || health.orb_state === "error")
+      ? health.orb_state
+      : orbState;
+
   return (
     <div className="space-y-6">
       {/* Central Assistant Hero */}
@@ -116,7 +122,7 @@ export function CommandOverview({
       >
         <div className="grid items-center gap-8 lg:grid-cols-[240px_1fr]">
           <JarvisOrb
-            state={connected ? orbState : health ? health.orb_state : "offline"}
+            state={effectiveOrbState}
             audioLevel={audioLevel}
             detail={detail ?? (health?.active_model ? `Model: ${health.active_model}` : null)}
             onClick={() => router.push("/assistant")}

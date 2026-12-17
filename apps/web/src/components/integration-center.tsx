@@ -125,7 +125,7 @@ export function IntegrationCenter({
               key={item.integration_id}
               type="button"
               onClick={() => setSelectedId(item.integration_id)}
-              className="w-full rounded-md border border-slate-200 p-3 text-left hover:border-slate-400"
+              className="w-full rounded-md border border-slate-400/15 p-3 text-left hover:border-slate-400"
             >
               <div className="flex items-center gap-2">
                 <Badge variant={item.connected ? "success" : "muted"}>
@@ -151,7 +151,7 @@ export function IntegrationCenter({
           description={selected?.message}
         />
         <CardBody className="space-y-4">
-          {error ? <p className="text-sm text-rose-600">{error}</p> : null}
+          {error ? <p className="text-sm text-rose-300">{error}</p> : null}
           {selected ? (
             <>
               <div>
@@ -167,7 +167,7 @@ export function IntegrationCenter({
                       {cap.requires_approval ? <Badge variant="danger">approval</Badge> : null}
                       {!cap.enabled ? <Badge variant="muted">off</Badge> : null}
                       <span className="font-mono text-xs">{cap.id}</span>
-                      <span className="text-slate-600">{cap.name}</span>
+                      <span className="text-slate-400">{cap.name}</span>
                     </li>
                   ))}
                 </ul>
@@ -175,7 +175,7 @@ export function IntegrationCenter({
 
               {selected.integration_id === "github" ? (
                 <>
-                  <form onSubmit={onConnect} className="space-y-2 rounded-md border border-slate-200 p-3">
+                  <form onSubmit={onConnect} className="space-y-2 rounded-md border border-slate-400/15 p-3">
                     <p className="text-sm font-medium">Connect / rotate token</p>
                     <p className="text-[11px] text-slate-500">
                       Token is encrypted at rest. It is never shown again or returned by the API.
@@ -193,7 +193,7 @@ export function IntegrationCenter({
                     </Button>
                   </form>
                   {credentials.length > 0 ? (
-                    <div className="space-y-2 rounded-md border border-slate-200 p-3">
+                    <div className="space-y-2 rounded-md border border-slate-400/15 p-3">
                       <p className="text-sm font-medium">Stored credentials</p>
                       {credentials.map((cred) => (
                         <div
@@ -232,7 +232,7 @@ export function IntegrationCenter({
                 </>
               ) : null}
 
-              <form onSubmit={onInvoke} className="space-y-2 rounded-md border border-slate-200 p-3">
+              <form onSubmit={onInvoke} className="space-y-2 rounded-md border border-slate-400/15 p-3">
                 <p className="text-sm font-medium">Invoke capability</p>
                 <div>
                   <Label htmlFor="capability_id">Capability</Label>
@@ -260,11 +260,11 @@ export function IntegrationCenter({
                     }
                   />
                 </div>
-                <label className="flex items-center gap-2 text-xs text-slate-600">
+                <label className="flex items-center gap-2 text-xs text-slate-400">
                   <input type="checkbox" name="dry_run" defaultChecked />
                   Dry run
                 </label>
-                <label className="flex items-center gap-2 text-xs text-slate-600">
+                <label className="flex items-center gap-2 text-xs text-slate-400">
                   <input type="checkbox" name="approved" />
                   Explicit human approval for write/consequential actions
                 </label>
@@ -286,7 +286,7 @@ export function IntegrationCenter({
         <CardHeader title="Recent activity" description="Audit trail (redacted)" />
         <CardBody className="space-y-2">
           {activity.map((row) => (
-            <div key={row.id} className="rounded-md border border-slate-200 p-2 text-xs">
+            <div key={row.id} className="rounded-md border border-slate-400/15 p-2 text-xs">
               <div className="flex items-center gap-2">
                 <Badge
                   variant={
@@ -303,8 +303,8 @@ export function IntegrationCenter({
                   {row.integration_id}.{row.capability_id}
                 </span>
               </div>
-              <p className="mt-1 text-slate-600">{row.message}</p>
-              {row.error ? <p className="text-rose-600">{row.error}</p> : null}
+              <p className="mt-1 text-slate-400">{row.message}</p>
+              {row.error ? <p className="text-rose-300">{row.error}</p> : null}
               <p className="mt-1 text-[10px] text-slate-400">{formatDate(row.created_at)}</p>
             </div>
           ))}

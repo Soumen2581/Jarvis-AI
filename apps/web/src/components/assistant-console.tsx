@@ -21,12 +21,18 @@ function uid() {
 
 type StreamPhase = string | null;
 
-export function AssistantConsole({ projects }: { projects: Project[] }) {
+export function AssistantConsole({
+  projects,
+  initialPrompt = "",
+}: {
+  projects: Project[];
+  initialPrompt?: string;
+}) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialPrompt);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<StreamPhase>(null);
   const [error, setError] = useState<string | null>(null);
@@ -252,8 +258,8 @@ export function AssistantConsole({ projects }: { projects: Project[] }) {
                   onClick={() => void loadConversation(c.id)}
                   className={`w-full rounded-md px-2 py-1.5 text-left text-sm transition ${
                     activeId === c.id
-                      ? "bg-teal-700 text-white"
-                      : "text-slate-700 hover:bg-slate-100"
+                      ? "border border-sky-400/40 bg-sky-500/20 text-sky-100"
+                      : "text-slate-300 hover:bg-white/5"
                   }`}
                 >
                   <div className="truncate font-medium">{c.title}</div>
@@ -280,15 +286,15 @@ export function AssistantConsole({ projects }: { projects: Project[] }) {
           }
         />
         <CardBody className="flex flex-1 flex-col gap-3 overflow-hidden">
-          {error ? <p className="text-sm text-rose-600">{error}</p> : null}
+          {error ? <p className="text-sm text-rose-300">{error}</p> : null}
           <div className="flex-1 space-y-3 overflow-y-auto pr-1">
             {messages.map((m) => (
               <div
                 key={m.id}
                 className={`rounded-lg px-3 py-2 text-sm ${
                   m.role === "user"
-                    ? "ml-8 bg-slate-900 text-slate-50"
-                    : "mr-8 bg-slate-100 text-slate-800"
+                    ? "ml-8 border border-sky-400/25 bg-sky-500/15 text-slate-100"
+                    : "mr-8 border border-slate-400/15 bg-slate-900/80 text-slate-200"
                 }`}
               >
                 <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wide opacity-70">
@@ -382,8 +388,8 @@ export function AssistantConsole({ projects }: { projects: Project[] }) {
             ))}
             <div ref={bottomRef} />
           </div>
-          <div className="space-y-2 border-t border-slate-200 pt-3">
-            <label className="flex items-center gap-2 text-xs text-slate-600">
+          <div className="space-y-2 border-t border-slate-400/15 pt-3">
+            <label className="flex items-center gap-2 text-xs text-slate-400">
               <input
                 type="checkbox"
                 checked={confirmExec}
@@ -436,8 +442,8 @@ export function AssistantConsole({ projects }: { projects: Project[] }) {
             </h3>
             <ul className="space-y-2">
               {(inbox?.awaiting_executions ?? []).map((e) => (
-                <li key={e.execution_session_id} className="rounded-md border border-slate-200 p-2">
-                  <p className="text-xs text-slate-600">{e.request_text}</p>
+                <li key={e.execution_session_id} className="rounded-md border border-slate-400/15 p-2">
+                  <p className="text-xs text-slate-400">{e.request_text}</p>
                   <div className="mt-2 flex flex-wrap gap-1">
                     <Button
                       type="button"
@@ -476,7 +482,7 @@ export function AssistantConsole({ projects }: { projects: Project[] }) {
               {(inbox?.pending_messages ?? []).slice(0, 8).map((m) => (
                 <li
                   key={String(m.message_id)}
-                  className="rounded-md border border-slate-200 p-2 text-xs"
+                  className="rounded-md border border-slate-400/15 p-2 text-xs"
                 >
                   <p>{String(m.content ?? "")}</p>
                   {m.conversation_id ? (
@@ -496,7 +502,7 @@ export function AssistantConsole({ projects }: { projects: Project[] }) {
             <h3 className="mb-1 text-xs font-semibold uppercase text-slate-500">
               Recommendations
             </h3>
-            <ul className="space-y-1 text-xs text-slate-600">
+            <ul className="space-y-1 text-xs text-slate-400">
               {(inbox?.recommendations ?? []).slice(0, 5).map((r) => (
                 <li key={String(r.recommendation_id)}>{String(r.title ?? "")}</li>
               ))}

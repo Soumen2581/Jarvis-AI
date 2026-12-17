@@ -3,9 +3,18 @@ import { AssistantConsole } from "@/components/assistant-console";
 import { JarvisStatusStrip } from "@/components/jarvis-status-strip";
 import { api, type Project } from "@/lib/api";
 
-export default async function AssistantPage() {
+export const dynamic = "force-dynamic";
+
+export default async function AssistantPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ prompt?: string | string[] }>;
+}) {
   let projects: Project[] = [];
   let error: string | null = null;
+  const resolved = searchParams ? await searchParams : {};
+  const rawPrompt = resolved?.prompt;
+  const initialPrompt = Array.isArray(rawPrompt) ? rawPrompt[0] : rawPrompt;
 
   try {
     projects = await api.projects.list();
@@ -20,7 +29,7 @@ export default async function AssistantPage() {
     >
       <JarvisStatusStrip />
       {error ? <p className="mb-4 text-sm text-rose-300">{error}</p> : null}
-      <AssistantConsole projects={projects} />
+      <AssistantConsole projects={projects} initialPrompt={initialPrompt} />
     </Shell>
   );
 }

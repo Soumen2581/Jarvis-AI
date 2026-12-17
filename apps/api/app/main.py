@@ -2,8 +2,10 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 from app import __version__
 from app.api.v1.router import api_router
@@ -40,6 +42,31 @@ app.add_middleware(
 )
 
 app.include_router(api_router)
+
+
+@app.exception_handler(ConnectionRefusedError)
+@app.exception_handler(OperationalError)
+async def _service_unavailable_handler(_request: Request, _exc: Exception) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Database or Redis is offline. Start Docker services (scripts/devos up) to enable persistence."
+        },
+    )
+
+
+@app.exception_handler(OSError)
+async def _os_connect_handler(_request: Request, exc: OSError) -> JSONResponse:
+    import errno
+
+    if exc.errno == errno.ECONNREFUSED or "Connect call failed" in str(exc):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Database or Redis is offline. Start Docker services (scripts/devos up) to enable persistence."
+            },
+        )
+    raise exc
 
 
 @app.get("/")

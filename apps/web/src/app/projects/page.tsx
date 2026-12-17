@@ -32,10 +32,10 @@ export default async function ProjectsPage() {
           <CardHeader title="Projects" description={`${projects.length} registered`} />
           <CardBody className="p-0">
             {error ? (
-              <p className="p-4 text-sm text-rose-600">{error}</p>
+              <p className="p-4 text-sm text-rose-300">{error}</p>
             ) : (
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] uppercase tracking-wide text-slate-500">
+                <thead className="border-b border-slate-400/15 bg-slate-900/70 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-4 py-2 font-medium">Name</th>
                     <th className="px-4 py-2 font-medium">Git</th>
@@ -48,12 +48,12 @@ export default async function ProjectsPage() {
                   {projects.map((project) => (
                     <tr key={project.id} className="border-b border-slate-50 last:border-0">
                       <td className="px-4 py-3">
-                        <div className="font-medium text-slate-900">{project.name}</div>
+                        <div className="font-medium text-slate-100">{project.name}</div>
                         <div className="text-xs text-slate-500">
                           {project.description || "No description"}
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-600">
+                      <td className="px-4 py-3 font-mono text-xs text-slate-400">
                         {project.git_url || project.local_path || "—"}
                       </td>
                       <td className="px-4 py-3">

@@ -53,15 +53,15 @@ export function BudgetForm({
   }
 
   return (
-    <div className="rounded-md border border-slate-200 p-3">
-      <p className="mb-2 text-xs font-medium text-slate-600">
+    <div className="rounded-md border border-slate-400/15 p-3">
+      <p className="mb-2 text-xs font-medium text-slate-400">
         Configure global budgets (operator)
       </p>
       <div className="grid gap-2 md:grid-cols-4">
         <label className="text-xs text-slate-500">
           Daily USD
           <input
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1 font-mono text-sm"
+            className="mt-1 w-full rounded border border-slate-400/20 bg-slate-950/80 text-slate-100 px-2 py-1 font-mono text-sm"
             value={daily}
             onChange={(e) => setDaily(e.target.value)}
           />
@@ -69,7 +69,7 @@ export function BudgetForm({
         <label className="text-xs text-slate-500">
           Monthly USD
           <input
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1 font-mono text-sm"
+            className="mt-1 w-full rounded border border-slate-400/20 bg-slate-950/80 text-slate-100 px-2 py-1 font-mono text-sm"
             value={monthly}
             onChange={(e) => setMonthly(e.target.value)}
           />
@@ -77,7 +77,7 @@ export function BudgetForm({
         <label className="text-xs text-slate-500">
           Max request USD
           <input
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1 font-mono text-sm"
+            className="mt-1 w-full rounded border border-slate-400/20 bg-slate-950/80 text-slate-100 px-2 py-1 font-mono text-sm"
             value={maxReq}
             onChange={(e) => setMaxReq(e.target.value)}
           />
@@ -85,7 +85,7 @@ export function BudgetForm({
         <label className="text-xs text-slate-500">
           Warn ratio
           <input
-            className="mt-1 w-full rounded border border-slate-300 px-2 py-1 font-mono text-sm"
+            className="mt-1 w-full rounded border border-slate-400/20 bg-slate-950/80 text-slate-100 px-2 py-1 font-mono text-sm"
             value={warn}
             onChange={(e) => setWarn(e.target.value)}
           />
@@ -99,7 +99,7 @@ export function BudgetForm({
       >
         {pending ? "Saving…" : "Save budgets"}
       </button>
-      {message ? <p className="mt-2 text-xs text-slate-600">{message}</p> : null}
+      {message ? <p className="mt-2 text-xs text-slate-400">{message}</p> : null}
     </div>
   );
 }

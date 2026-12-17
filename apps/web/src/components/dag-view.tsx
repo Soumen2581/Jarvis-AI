@@ -26,14 +26,14 @@ export function DagView({
       {tasks.map((task) => (
         <div
           key={task.id}
-          className="rounded-md border border-slate-200 bg-slate-50/60 px-3 py-2"
+          className="rounded-md border border-slate-400/15 bg-slate-900/60 px-3 py-2"
         >
           <div className="flex items-center justify-between gap-2">
             <div>
               <span className="font-mono text-[11px] text-teal-800">
                 {task.node_key || task.id.slice(0, 8)}
               </span>
-              <div className="text-sm font-medium text-slate-900">{task.title}</div>
+              <div className="text-sm font-medium text-slate-100">{task.title}</div>
             </div>
             <Badge variant={taskStatusVariant(task.status)}>{task.status}</Badge>
           </div>
@@ -47,7 +47,7 @@ export function DagView({
             </span>
           </div>
           {task.last_error ? (
-            <p className="mt-1 text-xs text-rose-600">{task.last_error}</p>
+            <p className="mt-1 text-xs text-rose-300">{task.last_error}</p>
           ) : null}
         </div>
       ))}

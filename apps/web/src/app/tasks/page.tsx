@@ -42,10 +42,10 @@ export default async function TasksPage() {
           <CardHeader title="Task queue" description={`${tasks.length} total`} />
           <CardBody className="p-0">
             {error ? (
-              <p className="p-4 text-sm text-rose-600">{error}</p>
+              <p className="p-4 text-sm text-rose-300">{error}</p>
             ) : (
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] uppercase tracking-wide text-slate-500">
+                <thead className="border-b border-slate-400/15 bg-slate-900/70 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="px-4 py-2 font-medium">Task</th>
                     <th className="px-4 py-2 font-medium">Project</th>
@@ -58,12 +58,12 @@ export default async function TasksPage() {
                   {tasks.map((task) => (
                     <tr key={task.id} className="border-b border-slate-50 align-top last:border-0">
                       <td className="px-4 py-3">
-                        <div className="font-medium text-slate-900">{task.title}</div>
+                        <div className="font-medium text-slate-100">{task.title}</div>
                         <div className="mt-0.5 text-xs text-slate-500">
                           {task.description || "No description"} · {formatDate(task.created_at)}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-slate-700">
+                      <td className="px-4 py-3 text-slate-300">
                         {projectName[task.project_id] ?? task.project_id.slice(0, 8)}
                       </td>
                       <td className="px-4 py-3">

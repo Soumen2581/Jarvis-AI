@@ -228,7 +228,7 @@ export function MemoryCenter({
               <Label htmlFor="content">Content</Label>
               <TextArea id="content" name="content" required />
             </div>
-            <label className="flex items-center gap-2 text-xs text-slate-600">
+            <label className="flex items-center gap-2 text-xs text-slate-400">
               <input type="checkbox" name="as_candidate" />
               Save as candidate (requires approval)
             </label>
@@ -284,10 +284,10 @@ export function MemoryCenter({
               Scan issues
             </Button>
           </div>
-          {error ? <p className="text-sm text-rose-600">{error}</p> : null}
+          {error ? <p className="text-sm text-rose-300">{error}</p> : null}
           {retrievalMode ? (
             <p className="text-xs text-slate-500">
-              Retrieval mode: <span className="font-medium text-slate-700">{retrievalMode}</span>
+              Retrieval mode: <span className="font-medium text-slate-300">{retrievalMode}</span>
               {retrievalMode.includes("fallback")
                 ? " (embeddings unavailable — keyword used)"
                 : ""}
@@ -301,7 +301,7 @@ export function MemoryCenter({
                 key={entry.id}
                 type="button"
                 onClick={() => setSelected(entry)}
-                className="w-full rounded-md border border-slate-200 p-3 text-left hover:border-slate-400"
+                className="w-full rounded-md border border-slate-400/15 p-3 text-left hover:border-slate-400"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant={statusVariant(entry.status)}>{entry.status}</Badge>
@@ -320,7 +320,7 @@ export function MemoryCenter({
                     </span>
                   ) : null}
                 </div>
-                <p className="mt-2 line-clamp-2 text-sm text-slate-700">{entry.content}</p>
+                <p className="mt-2 line-clamp-2 text-sm text-slate-300">{entry.content}</p>
                 <p className="mt-2 text-[11px] text-slate-500">
                   {(entry.project_id && projectName[entry.project_id]) || "global"} ·{" "}
                   source {entry.source}
@@ -335,7 +335,7 @@ export function MemoryCenter({
             ) : null}
           </div>
           {(duplicates.length > 0 || conflicts.length > 0) && (
-            <div className="space-y-2 border-t border-slate-200 pt-3">
+            <div className="space-y-2 border-t border-slate-400/15 pt-3">
               <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
                 Maintenance
               </p>
@@ -363,8 +363,8 @@ export function MemoryCenter({
             <>
               <div className="space-y-1 text-sm">
                 <p className="font-medium">{selected.title}</p>
-                <p className="whitespace-pre-wrap text-slate-700">{selected.content}</p>
-                <dl className="mt-3 space-y-1 text-[12px] text-slate-600">
+                <p className="whitespace-pre-wrap text-slate-300">{selected.content}</p>
+                <dl className="mt-3 space-y-1 text-[12px] text-slate-400">
                   <div>Status: {selected.status}</div>
                   <div>Verification: {selected.verification_status}</div>
                   <div>Confidence: {selected.confidence}</div>

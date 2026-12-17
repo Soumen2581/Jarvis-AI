@@ -51,7 +51,7 @@ export default async function SettingsPage() {
           <CardBody className="space-y-2 text-sm">
             <div className="flex justify-between gap-3">
               <span>NEXT_PUBLIC_API_URL</span>
-              <code className="font-mono text-xs text-slate-600">{API_URL}</code>
+              <code className="font-mono text-xs text-slate-400">{API_URL}</code>
             </div>
             {ready ? (
               <>
@@ -75,7 +75,7 @@ export default async function SettingsPage() {
                 </div>
               </>
             ) : (
-              <p className="text-rose-600">{error}</p>
+              <p className="text-rose-300">{error}</p>
             )}
           </CardBody>
         </Card>
@@ -87,7 +87,7 @@ export default async function SettingsPage() {
           />
           <CardBody className="space-y-3 text-sm">
             {ai?.providers.map((provider) => (
-              <div key={provider.provider} className="rounded-md border border-slate-200 p-3">
+              <div key={provider.provider} className="rounded-md border border-slate-400/15 p-3">
                 <div className="flex items-center justify-between">
                   <span className="font-medium capitalize">{provider.provider}</span>
                   <Badge variant={provider.configured ? "success" : "warning"}>
@@ -96,7 +96,7 @@ export default async function SettingsPage() {
                 </div>
                 <p className="mt-1 text-xs text-slate-500">{provider.message}</p>
                 {provider.default_model ? (
-                  <p className="mt-1 font-mono text-xs text-slate-600">{provider.default_model}</p>
+                  <p className="mt-1 font-mono text-xs text-slate-400">{provider.default_model}</p>
                 ) : null}
               </div>
             ))}
@@ -115,7 +115,7 @@ export default async function SettingsPage() {
             description="Persisted routing decisions and DB-backed spend — not in-memory counters."
           />
           <CardBody className="space-y-4 text-sm">
-            {usageError ? <p className="text-amber-700">{usageError}</p> : null}
+            {usageError ? <p className="text-amber-300">{usageError}</p> : null}
 
             <div className="grid gap-3 md:grid-cols-4">
               <div>
@@ -150,13 +150,13 @@ export default async function SettingsPage() {
             ) : null}
 
             {routing?.last_decision ? (
-              <div className="rounded-md border border-slate-200 p-3">
+              <div className="rounded-md border border-slate-400/15 p-3">
                 <p className="text-xs text-slate-500">Last routing decision</p>
                 <p className="mt-1 font-mono text-xs">
                   {routing.last_decision.provider}/{routing.last_decision.model} ·{" "}
                   {routing.last_decision.task_class}/{routing.last_decision.tier}
                 </p>
-                <p className="mt-1 text-xs text-slate-600">{routing.last_decision.rationale}</p>
+                <p className="mt-1 text-xs text-slate-400">{routing.last_decision.rationale}</p>
                 {routing.last_decision.pricing_unknown ? (
                   <Badge variant="warning">unknown pricing</Badge>
                 ) : null}
@@ -191,7 +191,7 @@ export default async function SettingsPage() {
             )}
 
             {routing?.models?.some((m) => m.pricing_unknown) ? (
-              <p className="text-xs text-amber-700">
+              <p className="text-xs text-amber-300">
                 Some registry models have unknown prices — estimates use conservative
                 AI_UNKNOWN_TOKEN_COST_USD_PER_1K (never treated as $0).
               </p>

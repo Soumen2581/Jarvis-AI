@@ -98,7 +98,7 @@ async def compat_chat_completions(
 ) -> Any:
     if not payload.messages:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="messages must contain at least one entry",
         )
 

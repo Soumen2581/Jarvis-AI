@@ -280,7 +280,7 @@ export function VoiceConsole({
             </p>
           ) : null}
 
-          {error ? <p className="text-sm text-rose-600">{error}</p> : null}
+          {error ? <p className="text-sm text-rose-300">{error}</p> : null}
 
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="default">{uiState}</Badge>
@@ -355,12 +355,12 @@ export function VoiceConsole({
             </p>
             <ul className="mt-2 max-h-80 space-y-2 overflow-auto">
               {turns.map((t) => (
-                <li key={t.id} className="rounded-md border border-slate-200 p-2 text-sm">
+                <li key={t.id} className="rounded-md border border-slate-400/15 p-2 text-sm">
                   <div className="flex gap-2">
                     <Badge variant={t.role === "user" ? "info" : "success"}>{t.role}</Badge>
                     {t.requires_approval ? <Badge variant="warning">approval</Badge> : null}
                   </div>
-                  <p className="mt-1 whitespace-pre-wrap text-slate-800">{t.text}</p>
+                  <p className="mt-1 whitespace-pre-wrap text-slate-200">{t.text}</p>
                   {t.tts_unavailable_reason ? (
                     <p className="mt-1 text-[11px] text-slate-500">
                       TTS unavailable: {t.tts_unavailable_reason}
@@ -416,7 +416,7 @@ export function VoiceConsole({
               onChange={(e) => setTtsSpeed(Number(e.target.value))}
             />
           </div>
-          <label className="flex items-center gap-2 text-sm text-slate-700">
+          <label className="flex items-center gap-2 text-sm text-slate-300">
             <input
               type="checkbox"
               checked={autoSpeak}
