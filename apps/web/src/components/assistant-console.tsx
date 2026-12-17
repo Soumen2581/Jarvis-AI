@@ -437,7 +437,7 @@ export function AssistantConsole({
             <TextArea
               rows={3}
               value={draft}
-              placeholder="Message DevOS…"
+              placeholder="Command JARVIS…"
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {

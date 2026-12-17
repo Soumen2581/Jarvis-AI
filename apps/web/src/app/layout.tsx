@@ -1,10 +1,16 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, Instrument_Sans } from "next/font/google";
+import { IBM_Plex_Mono, Inter, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 import { JarvisStreamProvider } from "@/lib/use-jarvis-stream";
 
-const instrumentSans = Instrument_Sans({
-  variable: "--font-instrument-sans",
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+});
+
+const spaceGrotesk = Space_Grotesk({
+  variable: "--font-space-grotesk",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
 });
@@ -16,17 +22,17 @@ const ibmMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "DevOS · JARVIS",
-  description: "Local-first personal AI assistant & developer operating environment",
+  title: "J.A.R.V.I.S. · DevOS",
+  description: "Local-first personal AI operating system powered by DevOS, OpenJarvis, and Ollama",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${instrumentSans.variable} ${ibmMono.variable} dark h-full antialiased`}
+      className={`${inter.variable} ${spaceGrotesk.variable} ${ibmMono.variable} dark h-full scroll-smooth antialiased`}
     >
-      <body className="min-h-full bg-[#050810] text-slate-200 selection:bg-sky-500/30 selection:text-sky-100">
+      <body className="min-h-full bg-[#05070B] text-[#EAF6FF] selection:bg-[#53DFFF]/25 selection:text-[#EAF6FF]">
         <JarvisStreamProvider>{children}</JarvisStreamProvider>
       </body>
     </html>

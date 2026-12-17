@@ -9,6 +9,7 @@ import {
   type JarvisTracesResponse,
 } from "@/lib/api";
 import { useJarvisStream } from "@/lib/use-jarvis-stream";
+import { AgentNetwork } from "@/components/agent-network";
 import SpotlightCard from "@/components/reactbits/SpotlightCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -175,6 +176,14 @@ export function AgentCenter({
           </Button>
         </div>
       </div>
+
+      <AgentNetwork
+        agents={agents}
+        events={agentEvents}
+        selectedId={selectedId}
+        openjarvisOnline={online}
+        onSelect={selectAgent}
+      />
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {agents.map((agent) => {

@@ -1,41 +1,53 @@
 @import "tailwindcss";
 
 :root {
-  --background: #050810;
-  --background-deep: #03050a;
-  --foreground: #e2e8f0;
-  --foreground-strong: #f8fafc;
-  --panel: rgba(11, 18, 34, 0.72);
-  --panel-solid: #0b1222;
-  --accent: #38bdf8;
-  --accent-ice: #7dd3fc;
-  --accent-violet: #818cf8;
-  --muted: #94a3b8;
-  --border: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(56, 189, 248, 0.28);
-  --sidebar: rgba(6, 10, 20, 0.88);
+  /* JARVIS Design Tokens */
+  --jarvis-obsidian: #05070b;
+  --jarvis-navy: #090e17;
+  --jarvis-panel: #0c1420;
+  --jarvis-elevated: #111d2b;
+  --jarvis-cyan: #53dfff;
+  --jarvis-blue: #2589ff;
+  --jarvis-violet: #9275ff;
+  --jarvis-text: #eaf6ff;
+  --jarvis-muted: #8295a8;
+
+  /* Semantic aliases */
+  --background: var(--jarvis-obsidian);
+  --background-deep: #030508;
+  --foreground: var(--jarvis-text);
+  --foreground-strong: #f5fbff;
+  --panel: rgba(12, 20, 32, 0.74);
+  --panel-solid: var(--jarvis-panel);
+  --accent: var(--jarvis-cyan);
+  --accent-ice: #a6efff;
+  --accent-violet: var(--jarvis-violet);
+  --muted: var(--jarvis-muted);
+  --border: rgba(130, 149, 168, 0.16);
+  --border-strong: rgba(83, 223, 255, 0.34);
+  --sidebar: rgba(5, 7, 11, 0.9);
   color-scheme: dark;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-instrument-sans);
+  --font-sans: var(--font-inter);
   --font-mono: var(--font-ibm-plex-mono);
-  --font-display: var(--font-instrument-sans);
+  --font-display: var(--font-space-grotesk);
 }
 
 html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-instrument-sans), "Instrument Sans", system-ui, sans-serif;
+  background: var(--jarvis-obsidian);
+  color: var(--jarvis-text);
+  font-family: var(--font-inter), "Inter", system-ui, sans-serif;
 }
 
 .font-display {
-  font-family: var(--font-instrument-sans), "Instrument Sans", system-ui, sans-serif;
+  font-family: var(--font-space-grotesk), "Space Grotesk", system-ui, sans-serif;
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
 }
 
 .font-mono {
@@ -44,16 +56,43 @@ body {
 
 .devos-canvas {
   background:
-    radial-gradient(900px 520px at 80% -12%, rgba(56, 189, 248, 0.08), transparent 60%),
-    radial-gradient(760px 480px at 10% 108%, rgba(129, 140, 248, 0.07), transparent 58%),
-    linear-gradient(180deg, #050810 0%, #070c18 50%, #04070e 100%);
+    radial-gradient(960px 540px at 82% -10%, rgba(83, 223, 255, 0.08), transparent 60%),
+    radial-gradient(780px 500px at 8% 105%, rgba(146, 117, 255, 0.07), transparent 58%),
+    linear-gradient(180deg, #05070b 0%, #090e17 52%, #04060a 100%);
+}
+
+/* Subtle technical grid (pure CSS, zero canvas overhead) */
+.jarvis-grid {
+  background-image:
+    linear-gradient(to right, rgba(83, 223, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(83, 223, 255, 0.045) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 35%, #000 35%, transparent 100%);
+}
+
+/* Soft overhead light ray for hero atmosphere */
+.jarvis-light-ray {
+  background: radial-gradient(
+    ellipse 55% 42% at 50% 0%,
+    rgba(83, 223, 255, 0.16) 0%,
+    rgba(37, 137, 255, 0.07) 42%,
+    transparent 74%
+  );
 }
 
 .jarvis-glass {
   background: var(--panel);
   border: 1px solid var(--border);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.jarvis-glass-elevated {
+  background: rgba(17, 29, 43, 0.78);
+  border: 1px solid rgba(83, 223, 255, 0.22);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 .devos-brand-mark {
@@ -62,19 +101,69 @@ body {
   height: 2rem;
   width: 2rem;
   border-radius: 0.5rem;
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(129, 140, 248, 0.2));
-  color: #e0f2fe;
-  font-family: var(--font-ibm-plex-mono), ui-monospace, monospace;
-  font-size: 0.85rem;
-  font-weight: 500;
-  box-shadow: 0 0 24px rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(83, 223, 255, 0.45);
+  background: linear-gradient(135deg, rgba(37, 137, 255, 0.28), rgba(146, 117, 255, 0.22));
+  color: #eaf6ff;
+  font-family: var(--font-space-grotesk), system-ui, sans-serif;
+  font-size: 0.9rem;
+  font-weight: 600;
+  box-shadow: 0 0 24px rgba(83, 223, 255, 0.18);
+}
+
+/* GPU-composited orbital ring rotations */
+@keyframes jarvis-orbit-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes jarvis-orbit-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes jarvis-pulse-ring {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 0.62;
+    transform: scale(1.015);
+  }
+}
+
+.jarvis-orbit-cw {
+  animation: jarvis-orbit-cw var(--orbit-duration, 28s) linear infinite;
+  will-change: transform;
+}
+
+.jarvis-orbit-ccw {
+  animation: jarvis-orbit-ccw var(--orbit-duration, 20s) linear infinite;
+  will-change: transform;
+}
+
+.jarvis-pulse-ring {
+  animation: jarvis-pulse-ring 4.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.jarvis-paused {
+  animation-play-state: paused !important;
 }
 
 @keyframes soft-in {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -83,7 +172,7 @@ body {
 }
 
 .devos-enter {
-  animation: soft-in 0.3s ease-out both;
+  animation: soft-in 0.32s ease-out both;
 }
 
 /* Scrollbar restraint */
@@ -95,16 +184,19 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(130, 149, 168, 0.24);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.38);
+  background: rgba(83, 223, 255, 0.42);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .devos-enter {
-    animation: none;
+  .devos-enter,
+  .jarvis-orbit-cw,
+  .jarvis-orbit-ccw,
+  .jarvis-pulse-ring {
+    animation: none !important;
   }
   *,
   *::before,

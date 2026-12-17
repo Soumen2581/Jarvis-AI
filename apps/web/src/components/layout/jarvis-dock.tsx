@@ -21,9 +21,9 @@ export function JarvisDock() {
   const items: DockItemData[] = [
     {
       label: "Overview",
-      icon: <LayoutDashboard className="h-4 w-4 text-slate-200" />,
-      active: pathname === "/",
-      onClick: () => router.push("/"),
+      icon: <LayoutDashboard className="h-4 w-4 text-[#EAF6FF]" />,
+      active: pathname === "/app",
+      onClick: () => router.push("/app"),
     },
     {
       label: "Assistant",
@@ -74,7 +74,7 @@ export function JarvisDock() {
           magnification={reduced ? 40 : 54}
           distance={120}
           panelHeight={54}
-          accentColor="#38bdf8"
+          accentColor="#53DFFF"
           showLabels
           showIndicators
         />

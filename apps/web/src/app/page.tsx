@@ -1,33 +1,18 @@
-import { CommandOverview } from "@/components/command-overview";
-import { Shell } from "@/components/layout/shell";
-import { api, type JarvisRuntimeHealth, type OverviewStats } from "@/lib/api";
+import { JarvisLanding } from "@/components/jarvis-landing";
+import { api, type JarvisModelCatalog, type JarvisRuntimeHealth } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  let health: JarvisRuntimeHealth | null = null;
-  let overview: OverviewStats | null = null;
-  let error: string | null = null;
+  const [healthRes, modelsRes] = await Promise.allSettled([
+    api.jarvis.health(),
+    api.jarvis.models(),
+  ]);
 
-  try {
-    [health, overview] = await Promise.all([
-      api.jarvis.health(),
-      api.overview().catch(() => null),
-    ]);
-  } catch (err) {
-    error = err instanceof Error ? err.message : "Unable to reach DevOS API";
-  }
+  const initialHealth: JarvisRuntimeHealth | null =
+    healthRes.status === "fulfilled" ? healthRes.value : null;
+  const initialModels: JarvisModelCatalog | null =
+    modelsRes.status === "fulfilled" ? modelsRes.value : null;
 
-  return (
-    <Shell
-      title="JARVIS Command Center"
-      description="Real-time local runtime overview, assistant state, and workspace status."
-    >
-      <CommandOverview
-        initialHealth={health}
-        initialOverview={overview}
-        initialError={error}
-      />
-    </Shell>
-  );
+  return <JarvisLanding initialHealth={initialHealth} initialModels={initialModels} />;
 }

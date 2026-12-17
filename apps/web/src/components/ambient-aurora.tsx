@@ -20,11 +20,11 @@ export function AmbientAurora() {
       className="pointer-events-none fixed inset-x-0 top-0 z-0 h-[420px] overflow-hidden opacity-60"
     >
       <Aurora
-        colorStops={["#0c4a6e", "#1e1b4b", "#0891b2"]}
-        amplitude={0.8}
-        blend={0.55}
-        speed={0.3}
-        opacity={0.38}
+        colorStops={["#0c4a6e", "#1b1448", "#53dfff"]}
+        amplitude={0.75}
+        blend={0.58}
+        speed={0.28}
+        opacity={0.34}
         dpr={1}
         mouseInteraction={false}
         paused={reduced || !visible}
