@@ -1,11 +1,11 @@
 # DevOS JARVIS — Target Architecture & Phase 0 Audit
 
-**Date:** 2026-12-17  
-**Status:** Phase 0 Audit Complete (source-verified; no code modified in this step)  
+**Date:** 2026-12-17 (Rev 2 — Principal Architect Audit)  
+**Status:** Rev 2 — Architecture Corrected (Phases 0–7 scaffolded/implemented on `feat/jarvis-integration` @ `de0c270`; remediation checklist active in `JARVIS_INTEGRATION_PLAN.md`)  
 **Repository:** `~/Projects/devos`  
-**Branch / HEAD:** `master` @ `1e3a5ed` (*Complete Phase 4 Autonomous Developer Engine*)
+**Branch / HEAD:** `feat/jarvis-integration` @ `de0c270` (branched from `master` @ `1e3a5ed`; baseline checkpointed at `4c448a7`)
 
-> **Critical audit note:** `master` has only 2 commits (`cf962e1`, `1e3a5ed`). All work from **Phases 4.5, 5, 6, 7, 8, and 9 M1–M4** (migrations `006`–`013`, auth, memory, integrations, voice, proactive, assistant, embeddings, model registry/budgets, UI, tests, ADRs) currently lives as **uncommitted changes** in the working tree. Create a safety branch/commit before modifying application code.
+> **Rev 2 audit note:** The original Phase 0 audit recorded `master` @ `1e3a5ed` before implementation. Since then, Phases 0–7 (and polish commit `de0c270`) were committed on `feat/jarvis-integration`, `psutil==7.2.2` was installed in `apps/api/.venv`, and `ollama 0.40.21` was installed and started on `127.0.0.1:11434`. Several **paper-only contracts** and **security/topology gaps** were identified during the principal-architect review and are corrected below and in `JARVIS_INTEGRATION_PLAN.md` (P0–P3). **No application code was modified as part of Rev 2.**
 
 ---
 
@@ -19,9 +19,9 @@
 | Python (default & DevOS `.venv`) | `Python 3.14.0` | **Conflict:** `OpenJarvis` requires `>=3.11,<3.14`. `OpenJarvis` and `isair/jarvis` **must** use separate `uv`-managed Python 3.12/3.13 venvs. |
 | Node / npm | `v26.8.1` / `11.19.0` | Compatible with Next.js 16 + ReactBits `shadcn` CLI. |
 | Package tools | `uv`, `brew`, `gh`, `docker` installed | `uv` can provision isolated Python 3.12 venvs. |
-| Docker daemon | **Not running** (`docker.sock` missing) | Postgres 16 (`5432`) and Redis 7 (`6379`) are currently offline; live `devos_test` suite could not be re-executed during this audit. Last recorded baseline: `169 passed, 1 skipped` (Phase 9 M4 report). |
-| Ollama | **Not installed** (`ollama not found`, no `/Applications/Ollama.app`) | Must be installed and started as a single daemon on `127.0.0.1:11434`. |
-| Listening ports (`3100,8000,8100,11434,5432,6379`) | None | Clean slate; no port collisions currently active. |
+| Docker daemon | **Not running** (images on external drive) | Postgres 16 (`5432`) and Redis 7 (`6379`) are offline; DB-backed `devos_test` suite deferred. Last recorded baseline: `169 passed, 1 skipped` (Phase 9 M4 report). Non-DB suite: `76 passed`. |
+| Ollama | **Installed (`0.40.21`, Homebrew)**, running on `127.0.0.1:11434` (`0` models) | Single host daemon via `brew services start ollama` (also installed `python@3.15` + `mlx`). Set `OLLAMA_MODELS` on external drive before pulling multi-GB weights. |
+| Listening ports (`3100,8000,8100,11434,5432,6379`) | `3100`, `8100`, `11434` active in preview | **Note:** `scripts/devos up` currently invokes `docker compose up -d` (all 5 services), which collides with host `scripts/devos api` (`8100`) and `web` (`3100`). See D12. |
 | `AGENTS.md` | Not present in repo root | Rules live in `.cursor/rules/devos.mdc`. |
 
 ---
@@ -126,30 +126,34 @@
 
 | Service | Default Port | Env Var | Role | Isolation |
 |---|---|---|---|---|
-| DevOS Frontend | `3100` | `WEB_PORT` / `PORT` | Jarvis Command Center UI (Next.js + ReactBits) | `apps/web` |
-| DevOS FastAPI | `8100` | `API_PORT` | Control plane, auth, Postgres, gateway, SSE/WS, approvals, budgets | `apps/api/.venv` (Python 3.14 or 3.12) |
-| OpenJarvis | `8000` | `OPENJARVIS_PORT` | Intelligence plane: agents, MCP owner, reasoning, traces, routing | `.envs/openjarvis` (Python 3.12) via `scripts/openjarvis` |
-| Ollama | `11434` | `OLLAMA_HOST` | Single shared inference runtime (no VRAM duplication) | Host daemon |
-| `isair/jarvis` | Desktop process | `VOICE_BRIDGE_ENABLED` | Wake-word, VAD, Whisper/MLX-Whisper, Piper/Chatterbox, mic/audio | `.envs/voicejarvis` (Python 3.12) via `scripts/voicejarvis` |
-| PostgreSQL 16 | `5432` | `POSTGRES_PORT` | Authoritative DevOS state | Docker Compose |
-| Redis 7 | `6379` | `REDIS_URL` | Worker notifications, pub/sub, cancel flags | Docker Compose |
+| DevOS Frontend | `127.0.0.1:3100` | `WEB_PORT` / `PORT` | Jarvis Command Center UI (Next.js + ReactBits) | `apps/web` (host) |
+| DevOS FastAPI | `127.0.0.1:8100` | `API_HOST`, `API_PORT` | Control plane, auth, Postgres, gateway, SSE, approvals, budgets | `apps/api/.venv` (Python 3.14 or 3.12, host) |
+| DevOS Worker | *(no port)* | `WORKER_CONCURRENCY` | Async DAG/sandbox execution worker (`app.workers.runner`) | `apps/api/.venv` or Docker |
+| OpenJarvis | `127.0.0.1:8000` | `OPENJARVIS_HOST`, `OPENJARVIS_PORT` | Intelligence plane: agents, MCP owner, reasoning, traces | `.envs/openjarvis` (Python 3.12) via `scripts/openjarvis` |
+| Ollama | `127.0.0.1:11434` | `OLLAMA_HOST` | Single shared inference runtime (`OLLAMA_MAX_LOADED_MODELS=1`) | Host daemon |
+| `isair/jarvis` | Desktop process *(audit Flask port; avoid `:5000`)* | `VOICE_DAEMON_ENABLED` | Wake-word, VAD, Whisper/MLX-Whisper, Piper (defer Chatterbox), mic/audio | `.envs/voicejarvis` (Python 3.12) via `scripts/voicejarvis` |
+| PostgreSQL 16 | `127.0.0.1:5432` | `POSTGRES_PORT` | Authoritative DevOS state | Docker Compose (infra-only default) |
+| Redis 7 | `127.0.0.1:6379` | `REDIS_PORT`, `REDIS_URL` | Worker notifications, cross-process SSE pub/sub, cancel flags | Docker Compose (infra-only default) |
 
 ```text
-Browser (localhost:3100)
+Browser (http://localhost:3100 or http://127.0.0.1:3100)
    │  REST + SSE (never directly to :8000 or :11434)
    ▼
 DevOS FastAPI (127.0.0.1:8100)  ◄──── Voice Adapter / Bridge ◄── isair/jarvis (desktop)
-   │  ├── Auth / Approvals / Budgets / Postgres / ContextAssembler
-   │  ├── OpenAI-compat + Native Adapter (Bearer OPENJARVIS_API_KEY)
-   │  └── WS relay (/v1/agents/events → DevOS SSE /api/v1/events/stream)
+   │  ├── Auth / RBAC / Approvals / Budgets / Postgres / ContextAssembler
+   │  ├── OpenAI-compat (/api/v1/compat/v1 → AssistantService) + Native Adapter (Bearer OPENJARVIS_API_KEY)
+   │  ├── Redis Pub/Sub (worker + multi-worker SSE + devos:cancel:<id>)
+   │  └── WS relay (WS /v1/agents/events → DevOS SSE /api/v1/jarvis/stream)
    ▼
-OpenJarvis (127.0.0.1:8000)
-   │  ├── AgentRegistry (custom + built-in agents)
-   │  ├── Central MCP Loader (config/mcp_servers.json)
+OpenJarvis (127.0.0.1:8000, OPENJARVIS_API_KEY required when enabled)
+   │  ├── AgentRegistry (custom devos-agents + built-in agents; scoped callback tools to DevOS)
+   │  ├── Central MCP Loader (config/openjarvis/mcp_servers.json)
    │  └── OpenJarvis → Ollama (OLLAMA_HOST)
    ▼
-Ollama (127.0.0.1:11434) — single daemon, single model store
+Ollama (127.0.0.1:11434) — single daemon, single model store (OLLAMA_MODELS on external drive)
 ```
+
+> **Topology note (D12):** Because Ollama (Metal) and OpenJarvis run natively on the macOS host, the default local topology runs **only** `postgres` and `redis` in Docker (`docker compose up -d postgres redis`) and runs `api`, `web`, `worker`, `openjarvis`, and `ollama` on host loopback. If `api` is run inside Docker, it **must** target `http://host.docker.internal:8000` and `http://host.docker.internal:11434` and mount `./config:/config:ro` with an explicit `OPENJARVIS_MCP_CONFIG_PATH`.
 
 ---
 
@@ -179,3 +183,15 @@ Ollama (127.0.0.1:11434) — single daemon, single model store
 5. **`isair/jarvis` → DevOS:** Point `isair/jarvis` `llm_base_url` to a DevOS OpenAI-compatible shim endpoint (`http://127.0.0.1:8100/api/v1/compat/v1`) **or** dedicated voice bridge webhook (`POST /api/v1/voice/events`) so **all** voice commands enter the DevOS assistant pipeline (auth + conversation persistence + approvals) before reaching OpenJarvis.
    - *Note:* If a voice client connects directly to OpenJarvis `http://127.0.0.1:8000/v1`, it would bypass DevOS conversation persistence and auth. Therefore, providing `/api/v1/compat/v1/chat/completions` and `/api/v1/compat/v1/models` on DevOS (proxying to `AssistantService` → `OpenJarvis`) satisfies both `isair/jarvis`'s OpenAI-compatible contract **and** the "Voice → DevOS → OpenJarvis → Ollama" invariant!
 6. **Frontend → DevOS:** Unified real-time SSE stream (`GET /api/v1/jarvis/stream`) multiplexing assistant state, voice events, execution updates, OpenJarvis agent events, and runtime health — extending DevOS's existing SSE pattern rather than adding a competing real-time protocol.
+
+---
+
+## 7. Rev 2 Critical Audit Findings (Summary)
+
+The principal-architect review of the Phase 0 audit against `feat/jarvis-integration` @ `de0c270` identified the following concrete defects that must be closed before enabling live OpenJarvis / voice execution (tracked with acceptance criteria in [JARVIS_INTEGRATION_PLAN.md](JARVIS_INTEGRATION_PLAN.md)):
+
+- **Paper-only / unwired contracts:** `compat.py` calls `ModelRouter` directly (bypassing `AssistantService`, `conversations` persistence, and `ContextAssembler`, and silently dropping `payload.tools`); `can_execute_tool()` is never called; `register_cancel_token()` is never called; `build_local_model_spec()` is never called; `DESKTOP_ACTIONS_ENABLED` and `AUTONOMOUS_EXECUTION_ENABLED` are never checked; `WS /v1/agents/events` relay does not exist; `devos-agents` is never imported/registered by `scripts/openjarvis`; `services/voice_bridge/bridge.py` has no caller/entrypoint.
+- **Security gaps:** `API_HOST=0.0.0.0` with `DEVOS_AUTH_REQUIRED=false` grants unauthenticated `operator` access; `docker-compose.yml` publishes `5432`/`6379`/`8100`/`3100` on `0.0.0.0` with default `devos:devos`; `DEVOS_SECRET_KEY` has no non-dev weak-secret guard; `?access_token=` is accepted on all routes (not just `/stream`); `OPENJARVIS_API_KEY` is optional/blank; `/api/v1/jarvis/stream` broadcasts all voice transcripts to every connected subscriber (including `viewer`) and `api.jarvis.streamUrl()` sends no auth token/cookie; tool classification relies on regex over tool names (`fetch` marked `READ_ONLY` + `viewer`, SSRF vector).
+- **Duplicate services & flags:** Two voice routers under `/api/v1/voice` (`voice.py` vs `jarvis_voice.py`); two routing tiers (`ModelRegistry` `economy|standard|strong` vs `model_routing.py` `fast|standard|reasoning`); three agent catalogs; two tool risk models (`ToolRisk` vs `ActionRiskClass`); duplicate flags (`DESKTOP_ACTIONS_ENABLED` vs `COMPUTER_INTEGRATION_ENABLED`, `AUTONOMOUS_EXECUTION_ENABLED=false` vs `AUTONOMOUS_APPLY_WRITES=true`); `JarvisEventHub` in-memory vs Redis/DB-backed execution SSE.
+- **Port & topology collisions:** `scripts/devos up` runs all 5 Compose services, colliding with host `scripts/devos api` (`8100`) and `web` (`3100`); `docker-compose.yml` hardcodes `6379:6379` and `3100:3100`; `tool_policy.py` resolves `mcp_servers.json` via `parents[4]` (breaks inside Docker `/app`); `API_CORS_ORIGINS` omits `http://127.0.0.1:3100`; `OPENJARVIS_PORT` and `OPENJARVIS_BASE_URL` can drift; `isair/jarvis` Flask port is unaudited (default `5000` collides with macOS AirPlay Receiver).
+- **Memory, disk & inference bottlenecks:** 16 GB unified memory sits at ~6.1–6.2 GiB used before Docker/Ollama/OpenJarvis/voice; `OLLAMA_MAX_LOADED_MODELS=1` / `OLLAMA_NUM_PARALLEL=1` / `OLLAMA_KEEP_ALIVE` are unset; `JARVIS_LLM_INTENT=true` + multi-tier routing can thrash model loads on every turn; `compat.py` and `jarvis_models.py` call `resolve_tier_model(tier, [])` (never passing discovered models); `discover_models()` has no TTL cache; `collect_runtime_health()` awaits probes sequentially; `OpenJarvisClient`/`OllamaHealthClient` instantiate a fresh `httpx.AsyncClient` per request; `build_local_model_spec` hardcodes `context_window=32_768` and `is_local` unsafely trusts `owned_by in (None, "", "openjarvis")`; `OpenJarvisProvider` ignores per-request `max_output_tokens`; no local Ollama embedding provider is wired (`EMBEDDING_PROVIDER=auto` is OpenAI-only); `OpenJarvis` `/v1/memory` writes and `isair/jarvis` `~/.local/share/jarvis` writes are not explicitly disabled.
