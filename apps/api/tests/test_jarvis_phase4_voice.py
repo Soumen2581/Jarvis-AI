@@ -140,3 +140,105 @@ async def test_voice_endpoints_flag_gated_and_ui_interrupt():
     finally:
         app.dependency_overrides.clear()
         get_event_hub().reset()
+
+
+@pytest.mark.asyncio
+async def test_voice_hermes_stream_state_sync_and_local_tts(monkeypatch: pytest.MonkeyPatch):
+    import base64
+    import json
+
+    import httpx
+
+    from app.integrations.hermes import HermesClient
+    from app.services.voice import VoiceConversationService
+    from app.voice.local_audio import MacOSSayTTSProvider
+
+    # 1. Local macOS say TTS produces real WAV bytes on darwin
+    tts = MacOSSayTTSProvider(Settings(_env_file=None))
+    if sys.platform == "darwin" and tts.is_configured():
+        speech = await tts.synthesize("Ready.", voice="alloy", speed=1.0)
+        assert speech.ok is True
+        assert speech.format == "wav"
+        assert speech.voice == "Daniel"
+        assert base64.b64decode(speech.audio_base64 or "")[:4] == b"RIFF"
+
+    # 2. VoiceConversationService._answer_with_context routes through Hermes when active
+    seen_keys: list[str | None] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_keys.append(req.headers.get("x-hermes-session-key"))
+        if req.url.path == "/v1/chat/completions":
+            body = json.loads(req.read().decode())
+            if body.get("stream"):
+                sse = (
+                    'data: {"model":"jarvis-hermes","choices":[{"delta":{"content":"Hello "}}]}\n\n'
+                    'data: {"model":"jarvis-hermes","choices":[{"delta":{"content":"world."},"finish_reason":"stop"}]}\n\n'
+                    "data: [DONE]\n\n"
+                )
+                return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+            return httpx.Response(
+                200,
+                json={
+                    "model": "jarvis-hermes",
+                    "choices": [{"message": {"role": "assistant", "content": "Hermes voice reply."}}],
+                },
+            )
+        if req.url.path == "/v1/runs/run-v1/stop":
+            return httpx.Response(200, json={"status": "stopping"})
+        return httpx.Response(404)
+
+    mock_http = httpx.AsyncClient(base_url="http://127.0.0.1:8642", transport=httpx.MockTransport(handler))
+    fake_hermes = HermesClient(base_url="http://127.0.0.1:8642", api_key="k", client=mock_http)
+
+    cfg = Settings(
+        _env_file=None,
+        DEVOS_ENV="test",
+        DEVOS_AUTH_REQUIRED=False,
+        JARVIS_AGENT_RUNTIME="hermes",
+        HERMES_ENABLED=True,
+        HERMES_API_KEY="k",
+        VOICE_TTS_PROVIDER="fake",
+    )
+    svc = VoiceConversationService(None, settings=cfg, hermes_client=fake_hermes)
+    ans = await svc._answer_with_context(text="Hi", history="", memory_note="", hint="test")
+    assert ans == "Hermes voice reply."
+
+    # 3. /api/v1/voice/state + /stream + /interrupt with run_id
+    monkeypatch.setattr(HermesClient, "from_settings", classmethod(lambda cls, _s=None: fake_hermes))
+    app.dependency_overrides[get_settings] = lambda: cfg
+    get_event_hub().reset()
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            r_state = await ac.post(
+                "/api/v1/voice/state",
+                json={"event": "voice.listening", "session_id": "s-ui", "audio_level": 0.42},
+            )
+            assert r_state.status_code == 200
+            assert r_state.json()["orb_state"] == "listening"
+            assert get_event_hub().orb_state == AssistantOrbState.LISTENING
+
+            r_stream = await ac.post(
+                "/api/v1/voice/stream",
+                json={"text": "Greet me", "session_id": "s-ui", "speak": True},
+            )
+            assert r_stream.status_code == 200
+            body_text = r_stream.text
+            assert "event: delta" in body_text
+            assert "Hello " in body_text
+            assert "world." in body_text
+            assert "event: audio" in body_text
+            assert "event: done" in body_text
+            assert get_event_hub().orb_state == AssistantOrbState.IDLE
+
+            r_int = await ac.post(
+                "/api/v1/voice/interrupt",
+                json={"session_id": "s-ui", "run_id": "run-v1"},
+            )
+            assert r_int.status_code == 200
+            assert r_int.json()["hermes_stopped"] is True
+            assert r_int.json()["orb_state"] == "interrupted"
+    finally:
+        await mock_http.aclose()
+        app.dependency_overrides.clear()
+        get_event_hub().reset()

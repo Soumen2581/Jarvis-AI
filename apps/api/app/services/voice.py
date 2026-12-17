@@ -17,24 +17,28 @@ from sqlalchemy.orm import selectinload
 from app.ai.base import LLMMessage
 from app.ai.router import ModelRouter
 from app.core.config import Settings, get_settings
+from app.integrations.hermes import HermesClient, HermesError, session_key_for_conversation
 from app.interfaces.intent import IntentRequest
 from app.interfaces.voice import (
     SpeechAudio,
     Transcript,
     VoicePendingAction,
     VoiceReply,
-    VoiceSettings,
     VoiceSessionStatus,
+    VoiceSettings,
     VoiceTurnRole,
 )
 from app.models.execution import ExecutionSession
 from app.models.project import Project
 from app.models.voice import VoiceSession, VoiceTurn
 from app.schemas.execution import ExecutionCreate
-from app.services.event_bus import publish_system_event
+from app.schemas.jarvis_platform import AssistantOrbState
+from app.services.agent_runtime import resolve_active_runtime_name
 from app.services.context_assembler import get_context_assembler
+from app.services.event_bus import publish_system_event
 from app.services.intent import get_intent_router
 from app.services.orchestrator import AINotConfiguredError, Orchestrator, get_orchestrator
+from app.services.realtime_hub import get_event_hub
 from app.voice.factory import get_stt_provider, get_tts_provider
 
 
@@ -61,26 +65,37 @@ def _settings_dict(settings: VoiceSettings) -> dict[str, Any]:
 class VoiceConversationService:
     def __init__(
         self,
-        db: AsyncSession,
+        db: AsyncSession | None,
         *,
         settings: Settings | None = None,
         model_router: ModelRouter | None = None,
         orchestrator: Orchestrator | None = None,
+        hermes_client: HermesClient | None = None,
     ) -> None:
         self.db = db
         self.settings = settings or get_settings()
         self.model_router = model_router or ModelRouter(self.settings)
         self.orchestrator = orchestrator or get_orchestrator()
+        self.hermes_client = hermes_client
 
     async def status(self) -> dict[str, Any]:
         stt = get_stt_provider(self.settings)
         tts = get_tts_provider(self.settings)
+        active_runtime = resolve_active_runtime_name(self.settings)
+        tts_voices = (
+            ["Daniel", "Samantha", "alloy", "nova"]
+            if tts.name == "macos_say"
+            else ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]
+        )
         return {
             "voice_enabled": bool(self.settings.voice_enabled),
+            "active_runtime": active_runtime,
+            "hermes_enabled": bool(self.settings.hermes_enabled),
             "stt_provider": stt.name,
             "stt_configured": stt.is_configured(),
             "tts_provider": tts.name,
             "tts_configured": tts.is_configured(),
+            "tts_voices": tts_voices,
             "max_audio_bytes": self.settings.voice_max_audio_bytes,
             "request_timeout_seconds": self.settings.voice_request_timeout_seconds,
             "audio_retention": (
@@ -158,6 +173,10 @@ class VoiceConversationService:
         session.status = VoiceSessionStatus.INTERRUPTED.value
         session.updated_at = datetime.now(UTC)
         await self.db.flush()
+        hub = get_event_hub()
+        hub.trigger_cancel(str(session.id))
+        hub.publish("assistant.interrupted", {"session_id": str(session.id)})
+        hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail="voice · interrupted")
         await publish_system_event(
             self.db,
             subsystem="voice",
@@ -176,6 +195,9 @@ class VoiceConversationService:
         session.closed_at = datetime.now(UTC)
         session.updated_at = datetime.now(UTC)
         await self.db.flush()
+        hub = get_event_hub()
+        hub.trigger_cancel(str(session.id))
+        hub.set_orb_state(AssistantOrbState.IDLE)
         await publish_system_event(
             self.db,
             subsystem="voice",
@@ -206,6 +228,9 @@ class VoiceConversationService:
 
         settings = VoiceSettings.model_validate(session.settings or {})
         stt = get_stt_provider(self.settings)
+        hub = get_event_hub()
+        hub.publish("voice.transcription_started", {"session_id": str(session.id), "provider": stt.name})
+        hub.set_orb_state(AssistantOrbState.PROCESSING, detail=f"voice · transcribing ({stt.name})")
         try:
             from app.services.budget import metered_audio
 
@@ -220,15 +245,23 @@ class VoiceConversationService:
             transcript = await metered_audio(
                 self.db,
                 task_class="stt",
-                provider_name="openai",
+                provider_name=stt.name,
                 model=self.settings.voice_stt_model,
                 estimated_tokens=max(1, len(audio) // 50),
                 call_fn=_stt,
                 project_id=session.project_id,
                 client_request_id=f"stt:{session.id}:{len(audio)}",
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            hub.publish("voice.error", {"session_id": str(session.id), "error": str(exc)[:200]})
+            hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
             raise VoiceProviderError(f"Transcription failed: {exc}") from exc
+
+        hub.publish(
+            "voice.transcription_completed",
+            {"session_id": str(session.id), "provider": transcript.provider, "confidence": transcript.confidence},
+        )
+        hub.set_orb_state(AssistantOrbState.IDLE)
 
         await publish_system_event(
             self.db,
@@ -644,6 +677,37 @@ class VoiceConversationService:
         hint: str,
         session: VoiceSession | None = None,
     ) -> str:
+        cfg = self.settings
+        if resolve_active_runtime_name(cfg) == "hermes":
+            from app.services.assistant import AssistantService
+
+            model = cfg.hermes_default_model or "jarvis-hermes"
+            session_key = session_key_for_conversation(f"voice-{session.id}") if session else None
+            client = self.hermes_client or HermesClient.from_settings(cfg)
+            hub = get_event_hub()
+            hub.set_orb_state(AssistantOrbState.REASONING, detail=f"hermes · voice · {model}")
+            try:
+                data = await client.chat_completions(
+                    messages=AssistantService._build_hermes_messages(
+                        text=text,
+                        history=history,
+                        memory_note=memory_note,
+                        hint=f"channel=voice · {hint}",
+                    ),
+                    model=model,
+                    session_key=session_key,
+                )
+                choices = data.get("choices") or []
+                content = ""
+                if choices and isinstance(choices[0], dict):
+                    msg = choices[0].get("message") or {}
+                    content = str(msg.get("content") or "").strip()
+                hub.set_orb_state(AssistantOrbState.IDLE)
+                return content or "I could not generate a reply."
+            except HermesError as exc:
+                hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
+                return f"I routed your request to Hermes but response generation failed: {exc}"
+
         if not self.model_router.status().any_configured:
             # Honest text fallback without fabricating LLM speech
             parts = [

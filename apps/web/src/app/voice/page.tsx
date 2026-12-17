@@ -7,18 +7,27 @@ export default async function VoicePage() {
   let status: VoiceStatus | null = null;
   let error: string | null = null;
 
-  try {
-    [projects, status] = await Promise.all([api.projects.list(), api.voice.status()]);
-  } catch (err) {
-    error = err instanceof Error ? err.message : "Failed to load voice channel";
+  const [projRes, statusRes] = await Promise.allSettled([
+    api.projects.list(),
+    api.voice.status(),
+  ]);
+  if (projRes.status === "fulfilled") {
+    projects = projRes.value;
+  } else {
+    error = "Project list unavailable (PostgreSQL may be offline); streaming voice remains usable.";
+  }
+  if (statusRes.status === "fulfilled") {
+    status = statusRes.value;
+  } else {
+    error = statusRes.reason instanceof Error ? statusRes.reason.message : "Failed to load voice status";
   }
 
   return (
     <Shell
       title="Voice"
-      description="Push-to-talk conversational channel into existing DevOS intelligence and execution — not a separate assistant."
+      description="Push-to-talk conversational channel routed through DevOS into Hermes Agent — not a separate assistant."
     >
-      {error ? <p className="mb-4 text-sm text-rose-600">{error}</p> : null}
+      {error ? <p className="mb-4 text-xs text-amber-300">{error}</p> : null}
       <VoiceConsole projects={projects} initialStatus={status} />
     </Shell>
   );

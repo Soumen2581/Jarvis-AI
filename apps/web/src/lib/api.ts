@@ -226,10 +226,13 @@ export type AssistantInbox = {
 
 export type VoiceStatus = {
   voice_enabled: boolean;
+  active_runtime?: string;
+  hermes_enabled?: boolean;
   stt_provider: string;
   stt_configured: boolean;
   tts_provider: string;
   tts_configured: boolean;
+  tts_voices?: string[];
   max_audio_bytes: number;
   request_timeout_seconds: number;
   audio_retention: string;
@@ -950,6 +953,58 @@ export const api = {
       request<VoiceSession>(`/api/v1/voice/sessions/${id}/cancel`, {
         method: "POST",
       }),
+    transcribeDirect: async (blob: Blob, language?: string) => {
+      const form = new FormData();
+      const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("wav") ? "wav" : "webm";
+      form.append("audio", blob, `utterance.${ext}`);
+      const qs = language ? `?language=${encodeURIComponent(language)}` : "";
+      const res = await fetch(`${API_URL}/api/v1/voice/transcribe${qs}`, {
+        method: "POST",
+        credentials: "include",
+        body: form,
+      });
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(detail || `Transcription failed (${res.status})`);
+      }
+      return res.json() as Promise<{
+        text: string;
+        confidence: number;
+        language: string | null;
+        provider: string;
+        preview: boolean;
+      }>;
+    },
+    speakDirect: (payload: { text: string; voice?: string; speed?: number }) =>
+      request<VoiceReply["speech"]>("/api/v1/voice/speak", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    sendState: (payload: {
+      event:
+        | "voice.listening"
+        | "voice.transcription_started"
+        | "assistant.speaking"
+        | "assistant.interrupted"
+        | "voice.error"
+        | "idle";
+      session_id?: string;
+      audio_level?: number;
+      detail?: string;
+    }) =>
+      request<{ accepted: boolean; orb_state: AssistantOrbState }>("/api/v1/voice/state", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    interruptDirect: (payload?: { session_id?: string; run_id?: string }) =>
+      request<{ cancelled_count: number; orb_state: AssistantOrbState; hermes_stopped?: boolean }>(
+        "/api/v1/voice/interrupt",
+        {
+          method: "POST",
+          body: JSON.stringify(payload ?? {}),
+        },
+      ),
+    streamUrl: `${API_URL}/api/v1/voice/stream`,
   },
   integrations: {
     list: () => request<IntegrationStatus[]>("/api/v1/integrations"),

@@ -10,7 +10,12 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import AuthPrincipal, assert_project_access, get_current_principal, require_operator
+from app.core.auth import (
+    AuthPrincipal,
+    assert_project_access,
+    get_current_principal,
+    require_operator,
+)
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.interfaces.voice import VoiceSettings
@@ -99,11 +104,10 @@ async def _load_session(
 
 @router.get("/status")
 async def voice_status(
-    db: AsyncSession = Depends(get_db),
     principal: AuthPrincipal = Depends(get_current_principal),
 ) -> dict:
     del principal
-    return await _svc(db).status()
+    return await VoiceConversationService(None).status()
 
 
 @router.post("/sessions", response_model=SessionRead, status_code=status.HTTP_201_CREATED)
