@@ -953,11 +953,14 @@ export const api = {
       request<VoiceSession>(`/api/v1/voice/sessions/${id}/cancel`, {
         method: "POST",
       }),
-    transcribeDirect: async (blob: Blob, language?: string) => {
+    transcribeDirect: async (blob: Blob, language?: string, opts?: { quiet?: boolean }) => {
       const form = new FormData();
       const ext = blob.type.includes("mp4") ? "m4a" : blob.type.includes("wav") ? "wav" : "webm";
       form.append("audio", blob, `utterance.${ext}`);
-      const qs = language ? `?language=${encodeURIComponent(language)}` : "";
+      const params = new URLSearchParams();
+      if (language) params.set("language", language);
+      if (opts?.quiet) params.set("quiet", "true");
+      const qs = params.toString() ? `?${params.toString()}` : "";
       const res = await fetch(`${API_URL}/api/v1/voice/transcribe${qs}`, {
         method: "POST",
         credentials: "include",

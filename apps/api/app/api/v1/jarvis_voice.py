@@ -160,14 +160,21 @@ async def update_browser_voice_state(
 async def transcribe_direct(
     audio: UploadFile = File(...),
     language: str | None = None,
+    quiet: bool = False,
     _principal: AuthPrincipal = Depends(require_operator),
     settings: Settings = Depends(get_settings),
     _rate: None = Depends(enforce_jarvis_rate_limit),
 ) -> dict[str, Any]:
-    """Transcribe browser push-to-talk audio via the configured STT provider (no DB required)."""
+    """Transcribe browser push-to-talk audio via the configured STT provider (no DB required).
+
+    When ``quiet=True`` (used by local wake-word standby probes), skip mutating the
+    global orb state and return an empty transcript instead of HTTP 503 on silence/blank audio.
+    """
     _require_voice_enabled(settings)
     raw = await audio.read()
     if not raw:
+        if quiet:
+            return {"text": "", "confidence": 0.0, "language": language, "provider": "none", "preview": True}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty audio payload.")
     if len(raw) > settings.voice_max_audio_bytes:
         raise HTTPException(
@@ -176,8 +183,9 @@ async def transcribe_direct(
         )
     stt = get_stt_provider(settings)
     hub = get_event_hub()
-    hub.publish("voice.transcription_started", {"source": "browser_voice", "provider": stt.name})
-    hub.set_orb_state(AssistantOrbState.PROCESSING, detail=f"voice · transcribing ({stt.name})")
+    if not quiet:
+        hub.publish("voice.transcription_started", {"source": "browser_voice", "provider": stt.name})
+        hub.set_orb_state(AssistantOrbState.PROCESSING, detail=f"voice · transcribing ({stt.name})")
     try:
         transcript = await stt.transcribe(
             raw,
@@ -185,15 +193,19 @@ async def transcribe_direct(
             language=language,
         )
     except Exception as exc:
-        hub.publish("voice.error", {"source": "browser_voice", "error": str(exc)[:200]})
-        hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
+        if quiet and "empty transcript" in str(exc).lower():
+            return {"text": "", "confidence": 0.0, "language": language, "provider": stt.name, "preview": True}
+        if not quiet:
+            hub.publish("voice.error", {"source": "browser_voice", "error": str(exc)[:200]})
+            hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
-    hub.publish(
-        "voice.transcription_completed",
-        {"source": "browser_voice", "provider": transcript.provider, "confidence": transcript.confidence},
-    )
-    hub.set_orb_state(AssistantOrbState.IDLE)
+    if not quiet:
+        hub.publish(
+            "voice.transcription_completed",
+            {"source": "browser_voice", "provider": transcript.provider, "confidence": transcript.confidence},
+        )
+        hub.set_orb_state(AssistantOrbState.IDLE)
     return transcript.model_dump(mode="json")
 
 
