@@ -8,15 +8,18 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 
 from app.core.auth import AuthPrincipal, require_operator
 from app.core.config import Settings, get_settings
+from app.core.logging import get_logger
 from app.core.rate_limit import enforce_jarvis_rate_limit
 from app.integrations.hermes import (
     HermesAuthError,
@@ -38,9 +41,44 @@ from app.schemas.jarvis_platform import AssistantOrbState
 from app.services.agent_runtime import resolve_active_runtime_name
 from app.services.realtime_hub import get_event_hub
 
+logger = get_logger("devos.jarvis.hermes")
 router = APIRouter(prefix="/jarvis/hermes", tags=["jarvis-hermes"])
 
 _CURATED_SKILLS_DIR = Path(__file__).resolve().parents[5] / "config" / "hermes" / "skills"
+_AUDIT_LOG: deque[dict[str, Any]] = deque(maxlen=200)
+_RUN_META: dict[str, dict[str, str | None]] = {}
+
+
+def _record_audit(
+    *,
+    action: str,
+    run_id: str | None,
+    permission_decision: str,
+    execution_outcome: str,
+    user: str | None = None,
+    conversation_id: str | None = None,
+    tool_name: str | None = None,
+    approval_identity: str | None = None,
+    detail: str | None = None,
+) -> dict[str, Any]:
+    meta = _RUN_META.get(run_id or "", {})
+    entry: dict[str, Any] = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "action": action,
+        "user": user or meta.get("user") or "system",
+        "conversation_id": conversation_id or meta.get("conversation_id"),
+        "hermes_run_id": run_id,
+        "tool_name": tool_name,
+        "permission_decision": permission_decision,
+        "approval_identity": approval_identity,
+        "execution_outcome": execution_outcome,
+    }
+    if detail:
+        entry["detail"] = detail[:240]
+    _AUDIT_LOG.appendleft(entry)
+    log_fn = logger.warning if permission_decision in {"denied", "approved_always"} else logger.info
+    log_fn("hermes_execution_audit", **entry)
+    return entry
 
 
 def _require_hermes(settings: Settings) -> HermesClient:
@@ -206,15 +244,26 @@ async def hermes_toolsets(
         raise _translate_hermes_error(exc) from exc
 
 
+@router.get("/audit")
+async def hermes_audit_log(
+    limit: int = Query(default=50, ge=1, le=200),
+    _principal: AuthPrincipal = Depends(require_operator),
+) -> dict[str, Any]:
+    """Return recent structured Hermes execution & approval audit entries."""
+    entries = list(_AUDIT_LOG)[:limit]
+    return {"count": len(entries), "entries": entries}
+
+
 @router.post("/runs")
 async def create_hermes_run(
     payload: HermesRunRequest,
-    _principal: AuthPrincipal = Depends(require_operator),
+    principal: AuthPrincipal = Depends(require_operator),
     _rate: None = Depends(enforce_jarvis_rate_limit),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     client = _require_hermes(settings)
     hub = get_event_hub()
+    actor = str(principal.user_id) if principal.user_id else principal.role
     hub.set_orb_state(AssistantOrbState.PROCESSING, detail="hermes · starting run")
     try:
         result = await client.create_run(
@@ -225,13 +274,34 @@ async def create_hermes_run(
             instructions=payload.instructions,
             idempotency_key=payload.idempotency_key,
         )
-        run_id = result.get("run_id") or result.get("id")
+        run_id = str(result.get("run_id") or result.get("id") or "")
+        if run_id:
+            if len(_RUN_META) > 500:
+                _RUN_META.clear()
+            _RUN_META[run_id] = {"user": actor, "conversation_id": payload.conversation_id}
+        _record_audit(
+            action="run.created",
+            run_id=run_id or None,
+            permission_decision="allow",
+            execution_outcome=str(result.get("status") or "started"),
+            user=actor,
+            conversation_id=payload.conversation_id,
+        )
         hub.publish(
             "agent.started",
             {"runtime": "hermes", "run_id": run_id, "conversation_id": payload.conversation_id},
         )
         return result
     except HermesError as exc:
+        _record_audit(
+            action="run.created",
+            run_id=None,
+            permission_decision="allow",
+            execution_outcome="failed",
+            user=actor,
+            conversation_id=payload.conversation_id,
+            detail=str(exc),
+        )
         hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
         raise _translate_hermes_error(exc) from exc
 
@@ -267,6 +337,31 @@ async def stream_hermes_run_events(
                 if await request.is_disconnected():
                     break
                 mapped_name, mapped_payload = publish_hermes_event(data, event_name_hint=event_name)
+                if mapped_name in {
+                    "agent.tool_started",
+                    "agent.tool_completed",
+                    "agent.approval_required",
+                    "agent.completed",
+                    "agent.error",
+                    "agent.cancelled",
+                }:
+                    tool_nm = mapped_payload.get("tool") or mapped_payload.get("tool_name")
+                    req_id = mapped_payload.get("request_id") or mapped_payload.get("approval_id")
+                    _record_audit(
+                        action=mapped_name,
+                        run_id=run_id,
+                        permission_decision=(
+                            "pending_approval" if mapped_name == "agent.approval_required" else "n/a"
+                        ),
+                        execution_outcome=(
+                            "waiting_approval"
+                            if mapped_name == "agent.approval_required"
+                            else mapped_name.replace("agent.", "")
+                        ),
+                        tool_name=str(tool_nm) if tool_nm else None,
+                        approval_identity=str(req_id) if req_id else None,
+                        detail=str(mapped_payload.get("error") or mapped_payload.get("command") or "") or None,
+                    )
                 if mapped_name in {"agent.completed", "agent.error", "agent.cancelled"}:
                     terminal = True
                 yield f"event: {mapped_name}\ndata: {json.dumps(mapped_payload)}\n\n"
@@ -298,10 +393,25 @@ async def stream_hermes_run_events(
 async def approve_hermes_run(
     run_id: str,
     payload: HermesApprovalRequest,
-    _principal: AuthPrincipal = Depends(require_operator),
+    principal: AuthPrincipal = Depends(require_operator),
     _rate: None = Depends(enforce_jarvis_rate_limit),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
+    actor = str(principal.user_id) if principal.user_id else principal.role
+    if payload.choice == "always" and not payload.confirm_permanent:
+        _record_audit(
+            action="approval.responded",
+            run_id=run_id,
+            permission_decision="denied",
+            execution_outcome="rejected_unconfirmed_permanent",
+            user=actor,
+            tool_name=payload.tool_name,
+            approval_identity=payload.request_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Permanent 'always' approval requires confirm_permanent=true.",
+        )
     client = _require_hermes(settings)
     try:
         res = await client.submit_approval(
@@ -310,10 +420,30 @@ async def approve_hermes_run(
             request_id=payload.request_id,
             resolve_all=payload.resolve_all,
         )
-        get_event_hub().publish(
-            "agent.approval_responded",
-            {"runtime": "hermes", "run_id": run_id, "choice": payload.choice},
+        decision = "denied" if payload.choice == "deny" else f"approved_{payload.choice}"
+        _record_audit(
+            action="approval.responded",
+            run_id=run_id,
+            permission_decision=decision,
+            execution_outcome="denied" if payload.choice == "deny" else "resumed",
+            user=actor,
+            tool_name=payload.tool_name,
+            approval_identity=payload.request_id,
         )
+        hub = get_event_hub()
+        hub.publish(
+            "agent.approval_responded",
+            {
+                "runtime": "hermes",
+                "run_id": run_id,
+                "choice": payload.choice,
+                "request_id": payload.request_id,
+            },
+        )
+        if payload.choice == "deny":
+            hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail=f"hermes · denied {payload.tool_name or 'action'}")
+        else:
+            hub.set_orb_state(AssistantOrbState.REASONING, detail=f"hermes · resumed ({payload.choice})")
         return res
     except HermesError as exc:
         raise _translate_hermes_error(exc) from exc
@@ -323,13 +453,22 @@ async def approve_hermes_run(
 async def steer_hermes_run(
     run_id: str,
     payload: HermesSteerRequest,
-    _principal: AuthPrincipal = Depends(require_operator),
+    principal: AuthPrincipal = Depends(require_operator),
     _rate: None = Depends(enforce_jarvis_rate_limit),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     client = _require_hermes(settings)
+    actor = str(principal.user_id) if principal.user_id else principal.role
     try:
-        return await client.steer_run(run_id, message=payload.message)
+        res = await client.steer_run(run_id, message=payload.message)
+        _record_audit(
+            action="run.steered",
+            run_id=run_id,
+            permission_decision="allow",
+            execution_outcome="steered",
+            user=actor,
+        )
+        return res
     except HermesError as exc:
         raise _translate_hermes_error(exc) from exc
 
@@ -337,13 +476,21 @@ async def steer_hermes_run(
 @router.post("/runs/{run_id}/stop")
 async def stop_hermes_run(
     run_id: str,
-    _principal: AuthPrincipal = Depends(require_operator),
+    principal: AuthPrincipal = Depends(require_operator),
     _rate: None = Depends(enforce_jarvis_rate_limit),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     client = _require_hermes(settings)
+    actor = str(principal.user_id) if principal.user_id else principal.role
     try:
         res = await client.stop_run(run_id)
+        _record_audit(
+            action="run.stopped",
+            run_id=run_id,
+            permission_decision="stopped",
+            execution_outcome=str(res.get("status") or "stopping"),
+            user=actor,
+        )
         get_event_hub().set_orb_state(AssistantOrbState.INTERRUPTED, detail=f"hermes · stopped {run_id}")
         return res
     except HermesError as exc:

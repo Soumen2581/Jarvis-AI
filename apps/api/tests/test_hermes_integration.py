@@ -421,3 +421,87 @@ def test_internal_memory_propose_enforces_scope_and_never_auto_approves(
         assert captured["extra_data"] == {"proposed_by": "hermes_mcp_tool"}
     finally:
         app.dependency_overrides.clear()
+
+
+def test_hermes_approval_lifecycle_guard_and_audit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api.v1 import jarvis_hermes as jh
+    from app.services.realtime_hub import get_event_hub
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/runs" and req.method == "POST":
+            return httpx.Response(200, json={"run_id": "run-audit-1", "status": "started"})
+        if req.url.path == "/v1/runs/run-audit-1/approval":
+            body = req.read().decode()
+            assert "request_id" in body
+            return httpx.Response(200, json={"resolved": True})
+        if req.url.path == "/v1/runs/run-audit-1/stop":
+            return httpx.Response(200, json={"status": "stopping"})
+        return httpx.Response(404)
+
+    mock_http = httpx.AsyncClient(base_url="http://127.0.0.1:8642", transport=httpx.MockTransport(handler))
+    fake_client = HermesClient(base_url="http://127.0.0.1:8642", api_key="k", client=mock_http)
+    monkeypatch.setattr(jh, "_require_hermes", lambda _s: fake_client)
+    jh._AUDIT_LOG.clear()
+    jh._RUN_META.clear()
+    get_event_hub().reset()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None,
+        DEVOS_ENV="test",
+        DEVOS_AUTH_REQUIRED=False,
+        HERMES_ENABLED=True,
+        HERMES_API_KEY="k",
+    )
+    try:
+        client = TestClient(app)
+        r = client.post("/api/v1/jarvis/hermes/runs", json={"input": "check", "conversation_id": "conv-7"})
+        assert r.status_code == 200
+
+        # Unconfirmed 'always' rejected with 400
+        r_perm = client.post(
+            "/api/v1/jarvis/hermes/runs/run-audit-1/approval",
+            json={"choice": "always", "request_id": "req-98", "tool_name": "shell_exec"},
+        )
+        assert r_perm.status_code == 400
+
+        # Approve Once -> 200, orb REASONING
+        r_once = client.post(
+            "/api/v1/jarvis/hermes/runs/run-audit-1/approval",
+            json={"choice": "once", "request_id": "req-99", "tool_name": "shell_exec"},
+        )
+        assert r_once.status_code == 200
+        assert get_event_hub().orb_state == AssistantOrbState.REASONING
+
+        # Deny -> 200, orb INTERRUPTED
+        r_deny = client.post(
+            "/api/v1/jarvis/hermes/runs/run-audit-1/approval",
+            json={"choice": "deny", "request_id": "req-100", "tool_name": "file_delete"},
+        )
+        assert r_deny.status_code == 200
+        assert get_event_hub().orb_state == AssistantOrbState.INTERRUPTED
+
+        # Stop -> 200, orb INTERRUPTED
+        r_stop = client.post("/api/v1/jarvis/hermes/runs/run-audit-1/stop")
+        assert r_stop.status_code == 200
+        assert get_event_hub().orb_state == AssistantOrbState.INTERRUPTED
+
+        audit = client.get("/api/v1/jarvis/hermes/audit?limit=10").json()
+        assert audit["count"] == 5
+        required_keys = {
+            "timestamp",
+            "user",
+            "conversation_id",
+            "hermes_run_id",
+            "tool_name",
+            "permission_decision",
+            "approval_identity",
+            "execution_outcome",
+        }
+        for entry in audit["entries"]:
+            assert required_keys.issubset(entry.keys())
+            assert entry["conversation_id"] == "conv-7"
+            assert entry["hermes_run_id"] == "run-audit-1"
+        decisions = [e["permission_decision"] for e in audit["entries"]]
+        assert decisions == ["stopped", "denied", "approved_once", "denied", "allow"]
+    finally:
+        app.dependency_overrides.clear()
+        get_event_hub().reset()

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw, Send, Square } from "lucide-react";
 import {
   api,
@@ -61,6 +61,48 @@ export function AgentCenter({
   const [hermesRunState, setHermesRunState] = useState<string | null>(null);
   const [hermesRunError, setHermesRunError] = useState<string | null>(null);
   const [hermesBusy, setHermesBusy] = useState(false);
+  const runStreamRef = useRef<EventSource | null>(null);
+
+  const closeRunStream = useCallback(() => {
+    runStreamRef.current?.close();
+    runStreamRef.current = null;
+  }, []);
+
+  useEffect(() => () => closeRunStream(), [closeRunStream]);
+
+  const attachRunStream = useCallback(
+    (runId: string) => {
+      closeRunStream();
+      const es = new EventSource(api.jarvis.hermes.runEventsUrl(runId), { withCredentials: true });
+      runStreamRef.current = es;
+      const update = (label: string, terminal = false): EventListener => (ev) => {
+        setHermesRunState(label);
+        if (label === "error") {
+          try {
+            const parsed = JSON.parse((ev as MessageEvent<string>).data) as { error?: string };
+            if (parsed.error) setHermesRunError(parsed.error);
+          } catch {
+            // ignore
+          }
+        }
+        if (terminal) closeRunStream();
+      };
+      es.addEventListener("agent.queued", update("queued"));
+      es.addEventListener("agent.started", update("running"));
+      es.addEventListener("agent.tool_started", update("executing tool"));
+      es.addEventListener("agent.tool_completed", update("running"));
+      es.addEventListener("agent.approval_required", update("awaiting approval"));
+      es.addEventListener("agent.approval_responded", update("resumed"));
+      es.addEventListener("agent.stopping", update("stopping"));
+      es.addEventListener("agent.completed", update("completed", true));
+      es.addEventListener("agent.cancelled", update("cancelled", true));
+      es.addEventListener("agent.error", update("error", true));
+      es.onerror = () => {
+        closeRunStream();
+      };
+    },
+    [closeRunStream],
+  );
 
   const loadHermes = useCallback(async () => {
     const [st, sk] = await Promise.allSettled([
@@ -85,17 +127,17 @@ export function AgentCenter({
   );
   const pendingApproval = useMemo(
     () =>
-      agentEvents.find(
-        (ev) =>
-          ev.event === "agent.approval_required" &&
-          typeof ev.run_id === "string" &&
-          !agentEvents.some(
-            (later) =>
-              later.id > ev.id &&
-              later.event === "agent.approval_responded" &&
-              later.run_id === ev.run_id,
-          ),
-      ) ?? null,
+      agentEvents.find((ev) => {
+        if (ev.event !== "agent.approval_required" || typeof ev.run_id !== "string") return false;
+        const reqId = ev.request_id ?? ev.approval_id ?? null;
+        return !agentEvents.some(
+          (later) =>
+            later.id > ev.id &&
+            later.event === "agent.approval_responded" &&
+            later.run_id === ev.run_id &&
+            (reqId === null || (later.request_id ?? later.approval_id ?? null) === reqId),
+        );
+      }) ?? null,
     [agentEvents],
   );
 
@@ -156,6 +198,7 @@ export function AgentCenter({
       setHermesRunId(id || null);
       setHermesRunState(String(res.status ?? "queued"));
       setHermesPrompt("");
+      if (id) attachRunStream(id);
     } catch (err) {
       setHermesRunError(err instanceof Error ? err.message : "Hermes run failed");
     } finally {
@@ -173,9 +216,14 @@ export function AgentCenter({
     }
   };
 
-  const handleHermesApproval = async (runId: string, choice: "once" | "deny", approvalId?: string) => {
+  const handleHermesApproval = async (
+    runId: string,
+    choice: "once" | "deny",
+    requestId?: string,
+    toolName?: string,
+  ) => {
     try {
-      await api.jarvis.hermes.approve(runId, choice, approvalId);
+      await api.jarvis.hermes.approve(runId, choice, requestId, toolName);
     } catch (err) {
       setHermesRunError(err instanceof Error ? err.message : "Failed to submit approval");
     }
@@ -284,9 +332,13 @@ export function AgentCenter({
                   Approval Required · Run {String(pendingApproval.run_id)}
                 </p>
                 <p className="truncate text-amber-100">
-                  {typeof pendingApproval.tool === "string"
-                    ? `Tool: ${pendingApproval.tool}`
-                    : "Hermes requested operator approval before proceeding."}
+                  {typeof pendingApproval.command === "string"
+                    ? `Command: ${pendingApproval.command}`
+                    : typeof pendingApproval.description === "string"
+                      ? pendingApproval.description
+                      : typeof pendingApproval.tool_name === "string" || typeof pendingApproval.tool === "string"
+                        ? `Tool: ${String(pendingApproval.tool_name ?? pendingApproval.tool)}`
+                        : "Hermes requested operator approval before proceeding."}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -296,8 +348,11 @@ export function AgentCenter({
                     void handleHermesApproval(
                       String(pendingApproval.run_id),
                       "once",
-                      typeof pendingApproval.approval_id === "string"
-                        ? pendingApproval.approval_id
+                      typeof (pendingApproval.request_id ?? pendingApproval.approval_id) === "string"
+                        ? String(pendingApproval.request_id ?? pendingApproval.approval_id)
+                        : undefined,
+                      typeof (pendingApproval.tool_name ?? pendingApproval.tool) === "string"
+                        ? String(pendingApproval.tool_name ?? pendingApproval.tool)
                         : undefined,
                     )
                   }
@@ -311,8 +366,11 @@ export function AgentCenter({
                     void handleHermesApproval(
                       String(pendingApproval.run_id),
                       "deny",
-                      typeof pendingApproval.approval_id === "string"
-                        ? pendingApproval.approval_id
+                      typeof (pendingApproval.request_id ?? pendingApproval.approval_id) === "string"
+                        ? String(pendingApproval.request_id ?? pendingApproval.approval_id)
+                        : undefined,
+                      typeof (pendingApproval.tool_name ?? pendingApproval.tool) === "string"
+                        ? String(pendingApproval.tool_name ?? pendingApproval.tool)
                         : undefined,
                     )
                   }

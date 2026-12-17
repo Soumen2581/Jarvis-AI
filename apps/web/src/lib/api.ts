@@ -1066,12 +1066,16 @@ export const api = {
         request<HermesRunResponse>(`/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}`),
       runEventsUrl: (runId: string) =>
         `${API_URL}/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}/events`,
-      approve: (runId: string, choice: "once" | "session" | "always" | "deny", approvalId?: string) =>
+      approve: (runId: string, choice: "once" | "session" | "always" | "deny", requestId?: string, toolName?: string) =>
         request<Record<string, unknown>>(
           `/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}/approval`,
           {
             method: "POST",
-            body: JSON.stringify({ choice, ...(approvalId ? { approval_id: approvalId } : {}) }),
+            body: JSON.stringify({
+              choice,
+              ...(requestId ? { request_id: requestId } : {}),
+              ...(toolName ? { tool_name: toolName } : {}),
+            }),
           },
         ),
       steer: (runId: string, message: string) =>

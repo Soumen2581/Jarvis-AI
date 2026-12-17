@@ -24,6 +24,8 @@ class HermesApprovalRequest(BaseModel):
     choice: Literal["once", "session", "always", "deny"]
     request_id: str | None = Field(default=None, max_length=256)
     resolve_all: bool = False
+    confirm_permanent: bool = False
+    tool_name: str | None = Field(default=None, max_length=256)
 
 
 class HermesSteerRequest(BaseModel):
