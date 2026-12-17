@@ -30,6 +30,7 @@ from app.schemas.jarvis_platform import (
     ServiceStatus,
     SystemTelemetry,
 )
+from app.services.realtime_hub import get_event_hub
 
 
 def get_feature_flags(settings: Settings | None = None) -> FeatureFlagsResponse:
@@ -232,6 +233,18 @@ def _voice_status(settings: Settings) -> ServiceStatus:
             enabled=False,
             detail="Push-to-talk REST enabled; desktop voice daemon disabled by default",
         )
+    hub = get_event_hub()
+    if hub.voice_daemon_online():
+        return ServiceStatus(
+            name="voice_daemon",
+            status="ok",
+            enabled=True,
+            metadata={
+                "last_heartbeat": hub.last_voice_heartbeat.isoformat()
+                if hub.last_voice_heartbeat
+                else None
+            },
+        )
     return ServiceStatus(
         name="voice_daemon",
         status="offline",
@@ -280,7 +293,8 @@ async def collect_runtime_health(
         orb = AssistantOrbState.OFFLINE
     else:
         overall = "ok"
-        orb = AssistantOrbState.IDLE
+        live_orb = get_event_hub().orb_state
+        orb = live_orb if live_orb != AssistantOrbState.OFFLINE else AssistantOrbState.IDLE
 
     return RuntimeHealthResponse(
         status=overall,
