@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.base import LLMMessage
@@ -21,11 +20,9 @@ from app.models.enums import (
     TaskStatus,
 )
 from app.models.execution import ExecutionSession
-from app.models.memory import MemoryEntry
 from app.models.project import Project
 from app.models.task import Task
 from app.models.task_dependency import TaskDependency
-from app.models.usage import UsageEvent
 from app.schemas.execution import ExecutionCreate, ExecutionPlan
 from app.services import events as event_service
 from app.services import queue as queue_service
@@ -72,18 +69,18 @@ class Orchestrator:
         if project is None:
             raise OrchestratorError("Project not found")
 
-        memory = list(
-            (
-                await db.execute(
-                    select(MemoryEntry)
-                    .where(MemoryEntry.project_id == project.id)
-                    .order_by(MemoryEntry.created_at.desc())
-                    .limit(20)
-                )
-            )
-            .scalars()
-            .all()
+        from app.services.context_assembler import get_context_assembler
+
+        assembled = await get_context_assembler(db).assemble(
+            query=payload.request_text,
+            project_id=project.id,
+            conversation_history="",
+            include_global_memory=True,
+            include_project_intelligence=True,
+            memory_limit=12,
+            pi_limit=6,
         )
+        memory_hits = [s for s in assembled.sources if s.kind == "memory"]
 
         session = ExecutionSession(
             project_id=project.id,
@@ -100,10 +97,25 @@ class Orchestrator:
                     "default_branch": project.default_branch,
                     "autonomy_level": project.autonomy_level,
                 },
+                "assembled_context_chars": assembled.char_count,
+                "memory_retrieval_mode": assembled.memory_retrieval_mode,
+                "keyword_fallback": assembled.keyword_fallback,
+                "context_sources": assembled.to_dict().get("sources"),
                 "memory": [
-                    {"category": m.category, "title": m.title, "content": m.content[:1000]}
-                    for m in memory
+                    {
+                        "id": s.ref,
+                        "category": (s.provenance or {}).get("category"),
+                        "title": s.title,
+                        "content": (s.content_preview or "")[:1000],
+                        "source": (s.provenance or {}).get("source"),
+                        "confidence": (s.provenance or {}).get("confidence"),
+                        "score": s.score,
+                        "provenance": s.provenance,
+                        "scope": s.scope,
+                    }
+                    for s in memory_hits
                 ],
+                "memory_context": assembled.wrapped_context,
                 "agents": [
                     {
                         "id": a.id,
@@ -128,7 +140,7 @@ class Orchestrator:
         )
 
         try:
-            plan, usage = await self._generate_plan(session)
+            plan, usage = await self._generate_plan(db, session)
             validate_plan_dag(plan)
             validate_agent_assignments(plan, {a.id for a in list_agents()})
             # Phase 2 safety: strip write intents in plan_only; keep declarations otherwise
@@ -138,18 +150,11 @@ class Orchestrator:
 
             session.plan_json = plan.model_dump()
             session.status = ExecutionStatus.AWAITING_APPROVAL.value
+            # Usage is recorded by ModelRouter (budget-aware); keep meta on session context
             if usage:
-                from decimal import Decimal
-
-                db.add(
-                    UsageEvent(
-                        provider=usage.get("provider", "unknown"),
-                        model=usage.get("model", "unknown"),
-                        tokens_in=int(usage.get("tokens_in", 0)),
-                        tokens_out=int(usage.get("tokens_out", 0)),
-                        cost_usd=Decimal(str(usage.get("cost_usd", 0) or 0)),
-                    )
-                )
+                snap = dict(session.context_snapshot or {})
+                snap["plan_usage"] = usage
+                session.context_snapshot = snap
             await event_service.emit_event(
                 db,
                 session_id=session.id,
@@ -173,8 +178,10 @@ class Orchestrator:
             raise
 
     async def _generate_plan(
-        self, session: ExecutionSession
+        self, db: AsyncSession, session: ExecutionSession
     ) -> tuple[ExecutionPlan, dict[str, Any]]:
+        from app.ai.registry import TaskClass
+
         agent_ids = ", ".join(a.id for a in list_agents())
         system = (
             "You are the DevOS Planning Agent. Produce a JSON execution plan for a software "
@@ -203,10 +210,20 @@ class Orchestrator:
             raise AINotConfiguredError(
                 "No AI provider configured. Set OPENAI_API_KEY or ANTHROPIC_API_KEY."
             )
+        task_class = (
+            TaskClass.ARCHITECTURE
+            if session.mode in {"analyze", "analyze_only"}
+            else TaskClass.PLAN
+        )
         response = await self.router.complete(
             [LLMMessage(role="system", content=system), LLMMessage(role="user", content=user)],
             provider=provider,
             model=None,
+            task_class=task_class,
+            db=db,
+            project_id=session.project_id,
+            execution_session_id=session.id,
+            client_request_id=f"plan:{session.id}",
         )
         content = response.content.strip()
         if content.startswith("```"):
@@ -443,6 +460,33 @@ class Orchestrator:
                         event_type=AgentEventType.EXECUTION_COMPLETED,
                         message="All tasks finished",
                     )
+                # Candidate memories from meaningful outcomes (require approval)
+                try:
+                    from app.services import memory as memory_service
+
+                    plan_summary = None
+                    if isinstance(session.plan_json, dict):
+                        plan_summary = session.plan_json.get("summary")
+                    candidates = await memory_service.propose_from_execution(
+                        db,
+                        project_id=session.project_id,
+                        execution_session_id=session.id,
+                        request_text=session.request_text,
+                        plan_summary=str(plan_summary) if plan_summary else None,
+                        mode=session.mode,
+                    )
+                    if candidates:
+                        await event_service.emit_event(
+                            db,
+                            session_id=session_id,
+                            event_type=AgentEventType.AGENT_PROGRESS,
+                            message=f"Proposed {len(candidates)} memory candidate(s) for review",
+                            payload={
+                                "memory_candidate_ids": [str(c.id) for c in candidates]
+                            },
+                        )
+                except Exception:  # noqa: BLE001 — never fail execution on memory ingest
+                    logger.exception("memory_candidate_ingest_failed", session_id=str(session_id))
                 await db.flush()
             return
 

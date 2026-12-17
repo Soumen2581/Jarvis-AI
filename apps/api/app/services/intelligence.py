@@ -31,7 +31,7 @@ from app.interfaces.intelligence import (
     IntelligenceSnapshot,
     ProjectIntelligence,
 )
-from app.models.enums import IndexRunStatus, MemoryCategory, MemoryScope
+from app.models.enums import IndexRunStatus, MemoryCategory, MemoryScope, MemoryStatus
 from app.models.intelligence import IndexedChunk, ProjectIndexRun
 from app.models.memory import MemoryEntry
 from app.models.project import Project
@@ -560,9 +560,15 @@ class ProjectIntelligenceService(ProjectIntelligence):
                 + "\n".join(sample_paths)
                 + f"\n{UNTRUSTED_CONTENT_END}"
             )
+            from app.ai.registry import TaskClass
+
             response = await self.model_router.complete(
                 [LLMMessage(role="user", content=prompt)],
                 tier="economy",
+                task_class=TaskClass.SUMMARIZE,
+                db=self.db,
+                project_id=project.id,
+                client_request_id=f"intel-summary:{project.id}",
             )
             text = (response.content or "").strip() or heuristic
             return text[:4000], choice.provider, choice.model
@@ -582,9 +588,13 @@ class ProjectIntelligenceService(ProjectIntelligence):
             MemoryCreate(
                 project_id=project_id,
                 scope=MemoryScope.PROJECT,
-                category=MemoryCategory.ARCHITECTURE,
+                category=MemoryCategory.PROJECT_ARCHITECTURE,
                 title="Project intelligence summary",
                 content=summary,
+                source="intelligence",
+                source_ref=str(index_run_id),
+                confidence=0.65,
+                status=MemoryStatus.APPROVED,
                 extra_data={
                     "source": "intelligence.index",
                     "index_run_id": str(index_run_id),

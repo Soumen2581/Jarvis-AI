@@ -18,7 +18,9 @@ os.environ["DATABASE_URL"] = os.environ.get(
 os.environ["REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/1")
 os.environ["OPENAI_API_KEY"] = ""
 os.environ["ANTHROPIC_API_KEY"] = ""
-os.environ["API_CORS_ORIGINS"] = "http://localhost:3000"
+os.environ["API_CORS_ORIGINS"] = "http://localhost:3100"
+# Soft mode for suite-wide compatibility; M4 tests enable hard enforcement explicitly
+os.environ.setdefault("AI_BUDGET_ENFORCEMENT", "false")
 
 from app.core.config import get_settings
 

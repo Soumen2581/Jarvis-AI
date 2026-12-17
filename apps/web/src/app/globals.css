@@ -1,31 +1,72 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
-  --panel: #ffffff;
+  --background: #f3f1ec;
+  --foreground: #1c1917;
+  --panel: #fffcf8;
   --accent: #0f766e;
-  --border: #e2e8f0;
+  --accent-soft: #ccfbf1;
+  --ink: #0c0a09;
+  --muted: #78716c;
+  --border: #e7e5e4;
+  --sidebar: #1c1917;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-ibm-plex-sans);
+  --font-sans: var(--font-instrument-sans);
   --font-mono: var(--font-ibm-plex-mono);
-  --font-display: var(--font-source-serif);
+  --font-display: var(--font-instrument-serif);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", sans-serif;
+  font-family: var(--font-instrument-sans), "Instrument Sans", system-ui, sans-serif;
 }
 
 .font-display {
-  font-family: var(--font-source-serif), "Source Serif 4", Georgia, serif;
+  font-family: var(--font-instrument-serif), "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.02em;
 }
 
 .font-mono {
   font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.devos-canvas {
+  background:
+    radial-gradient(900px 480px at 100% -10%, rgba(15, 118, 110, 0.09), transparent 55%),
+    radial-gradient(700px 400px at 0% 100%, rgba(120, 113, 108, 0.08), transparent 50%),
+    linear-gradient(180deg, #f7f5f0 0%, #efece6 100%);
+}
+
+.devos-brand-mark {
+  display: grid;
+  place-items: center;
+  height: 2rem;
+  width: 2rem;
+  border-radius: 0.65rem;
+  background: #0f766e;
+  color: #f0fdfa;
+  font-family: var(--font-instrument-serif), Georgia, serif;
+  font-size: 1.05rem;
+  box-shadow: 0 8px 20px rgba(15, 118, 110, 0.25);
+}
+
+@keyframes soft-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.devos-enter {
+  animation: soft-in 0.35s ease-out both;
 }

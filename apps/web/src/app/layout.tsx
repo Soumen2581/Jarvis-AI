@@ -1,11 +1,17 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans, Source_Serif_4 } from "next/font/google";
+import { IBM_Plex_Mono, Instrument_Sans, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
-const ibmSans = IBM_Plex_Sans({
-  variable: "--font-ibm-plex-sans",
+const instrumentSans = Instrument_Sans({
+  variable: "--font-instrument-sans",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
+});
+
+const instrumentSerif = Instrument_Serif({
+  variable: "--font-instrument-serif",
+  subsets: ["latin"],
+  weight: ["400"],
 });
 
 const ibmMono = IBM_Plex_Mono({
@@ -14,22 +20,16 @@ const ibmMono = IBM_Plex_Mono({
   weight: ["400", "500"],
 });
 
-const sourceSerif = Source_Serif_4({
-  variable: "--font-source-serif",
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-});
-
 export const metadata: Metadata = {
   title: "DevOS",
-  description: "AI Developer Operating System — engineering control plane",
+  description: "AI Developer Operating System — unified intelligence for engineering work",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${ibmSans.variable} ${ibmMono.variable} ${sourceSerif.variable} h-full antialiased`}
+      className={`${instrumentSans.variable} ${instrumentSerif.variable} ${ibmMono.variable} h-full antialiased`}
     >
       <body className="min-h-full">{children}</body>
     </html>

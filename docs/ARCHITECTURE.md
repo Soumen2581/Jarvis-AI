@@ -26,7 +26,19 @@ DevOS is a **monorepo** with two runtime apps and shared infrastructure:
 
 **Phase 4:** Autonomous Developer Engine — Git worktrees, allow-listed sandbox, real file ops under leases, changesets, independent review, rollback. Unrestricted shell remains disabled.
 
-**Later phases:** quality engine hardening, GitHub/tools, JARVIS core routing, proactive/voice/computer (gated), container sandbox adapter.
+**Phase 4.5:** API token authn/authz, Docker-backed sandbox adapter (network off by default), resource limits, process-tree cancellation. See ADR-006. `LocalProcessSandbox` remains available and does **not** claim container isolation.
+
+**Phase 5:** Persistent personal/project memory — lifecycle (candidate/approved/archived/superseded), categories, provenance, keyword retrieval, safe agent injection, Memory Center UI. Complements Project Intelligence; does not replace it. See ADR-007.
+
+**Phase 6:** Connected tools — `IntegrationAdapter` + `IntegrationService`, encrypted credential vault, GitHub (read + approved write), controlled browser (fetch/extract), ComputerAdapter disabled by default, Integration Center UI. See ADR-008.
+
+**Phase 7:** Voice channel — modular STT/TTS providers, push-to-talk UI, session/turns, routes into IntentRouter/memory/orchestration with the same approvals as typed input. See ADR-009.
+
+**Phase 8:** Proactive engine — persistent scheduler, event monitoring/checkpoints, provenance-backed recommendations, autonomy levels 0–3 (default 1), in-app notifications, Proactive Center UI. See ADR-010.
+
+**Phase 9 M1–M4 (implemented):** Conversation substrate; HybridIntentRouter (ADR-012); semantic memory + ContextAssembler (ADR-013); **model registry + budget-aware ModelRouter** (ADR-014). Ports: UI `3100`, API `8100`. **M5** (unified inbox UX) not started.
+
+**Later phases:** privileged computer backends, Firecracker, quality engine (gated).
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -54,7 +66,7 @@ DevOS is a **monorepo** with two runtime apps and shared infrastructure:
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     Dashboard (Next.js)                      │
-│  Overview · Projects · Tasks · Agents · Execution · Memory   │
+│  Overview · Assistant · … · Voice · Proactive │
 └────────────────────────────┬────────────────────────────────┘
                              │ REST / JSON / SSE
 ┌────────────────────────────▼────────────────────────────────┐
@@ -67,6 +79,15 @@ DevOS is a **monorepo** with two runtime apps and shared infrastructure:
 │  └──────────────┘ └──────────────┘ └─────────────────────┘  │
 │  ┌──────────────────────────────────────────────────────┐  │
 │  │ Project Intelligence (index / search / snapshot)     │  │
+│  └──────────────────────────────────────────────────────┘  │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │ Integrations (GitHub / browser / computer*)          │  │
+│  └──────────────────────────────────────────────────────┘  │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │ Voice channel (STT/TTS → IntentRouter)               │  │
+│  └──────────────────────────────────────────────────────┘  │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │ Proactive (scheduler / monitor / recommendations)    │  │
 │  └──────────────────────────────────────────────────────┘  │
 └──────────────┬───────────────────────────────┬──────────────┘
                │                               │
@@ -201,8 +222,41 @@ Base: `/api/v1`
 | POST | `/executions/{id}/approve-changes` | Human approve worktree changes |
 | POST | `/executions/{id}/reject-changes` | Human reject worktree changes |
 | POST | `/executions/{id}/rollback` | Reset/cleanup isolated worktree |
-| GET | `/sandbox/status` | Sandbox adapter + allow-list |
-| GET | `/sandbox/worktrees` | Active isolated worktrees |
+| GET | `/sandbox/status` | Sandbox adapter + allow-list + limits |
+| GET | `/sandbox/worktrees` | Active isolated worktrees (authz) |
+| GET | `/auth/me` | Auth principal introspection (no secrets) |
+| GET/POST | `/memory` | List / create memories (scoped, authz) |
+| POST | `/memory/ingest` | Create candidate memory |
+| POST | `/memory/search` | Keyword search + wrapped context |
+| GET | `/memory/duplicates` | Duplicate groups |
+| GET | `/memory/conflicts` | Conflicting approved entries |
+| GET/PATCH/DELETE | `/memory/{id}` | Inspect / edit / delete |
+| POST | `/memory/{id}/approve\|reject\|archive\|restore\|supersede` | Lifecycle |
+| GET | `/integrations` | Integration status (live) |
+| GET | `/integrations/activity` | Recent integration audits |
+| POST | `/integrations/{id}/connect` | Store encrypted credential |
+| GET | `/integrations/{id}/credentials` | Credential metadata (no secrets) |
+| DELETE | `/integrations/{id}/credentials/{cid}` | Revoke credential |
+| POST | `/integrations/{id}/invoke` | Capability invoke (approval-gated writes) |
+| POST | `/integrations/{id}/cancel/{audit_id}` | Cancel if supported |
+| GET | `/voice/status` | STT/TTS provider status + retention policy |
+| POST | `/voice/sessions` | Create voice session |
+| GET | `/voice/sessions` | List sessions |
+| GET | `/voice/sessions/{id}` | Session + turns |
+| PATCH | `/voice/sessions/{id}/settings` | Voice/TTS settings |
+| POST | `/voice/sessions/{id}/transcribe` | Upload audio → transcript preview |
+| POST | `/voice/sessions/{id}/turns` | Submit utterance (edit allowed) |
+| POST | `/voice/sessions/{id}/speak` | TTS for text |
+| POST | `/voice/sessions/{id}/interrupt` | Interrupt playback / barge-in |
+| POST | `/voice/sessions/{id}/cancel` | End session / stop |
+| GET | `/proactive/status` | Engine status + autonomy defaults |
+| POST | `/proactive/tick` | Manual monitor/schedule tick |
+| GET/PUT | `/proactive/settings` | Autonomy + monitoring |
+| GET/POST | `/proactive/schedules` | List / create schedules |
+| POST | `/proactive/schedules/{id}/pause\|resume\|cancel` | Schedule control |
+| GET | `/proactive/events` | Monitored events |
+| GET | `/proactive/recommendations` | Provenance-backed recommendations |
+| GET | `/proactive/notifications` | In-app notifications |
 
 ## 6. Agent communication design
 
@@ -244,13 +298,16 @@ Phase 1 only persists steps 0–partial-1 (project + task records).
 ## 8. Security architecture
 
 - Secrets via environment / `.env` through `CredentialStore` (never committed, never logged)
+- Phase 6: Fernet-encrypted `integration_credentials` vault; APIs never return plaintext tokens
 - No hardcoded API keys
 - Approval policy catalog for destructive / external / credential / computer / global-memory actions
 - Autonomy gates for execution; tool risk metadata; shell/computer disabled by default
+- Website/repo content treated as untrusted data (wrapped markers)
 - API CORS limited to dashboard origin
 - SQL parameterized via ORM
 - File leases for write coordination
-- Future: authn/authz on API, secret vault, sandboxed workspaces, signed webhooks
+- Phase 4.5: Bearer/API-token auth when `DEVOS_AUTH_REQUIRED=true`; Docker sandbox optional via `SANDBOX_BACKEND=docker`
+- Future: HSM/KMS vault backends, signed webhooks, Firecracker/VM isolation
 
 ## 9. Implementation roadmap
 
@@ -262,11 +319,20 @@ Phase 1 only persists steps 0–partial-1 (project + task records).
 | **3** | Project intelligence + lexical retrieval (`ProjectIntelligence` interface) |
 | **3.x** | Semantic / embedding retrieval on `embedding_ref` |
 | **4** | Autonomous worktrees + sandbox allow-list + review/rollback (ADR-005) |
-| **4.x** | Container/Firecracker sandbox adapter swap |
-| **5** | Quality engine + bounded repair |
-| **6** | GitHub/CI + external tool adapters |
-| **7** | Model budgets/fallback intelligence + Cursor packaging |
-| **8+** | JARVIS Core NLP, proactive, voice, gated computer use — see JARVIS_ROADMAP.md |
+| **4.5** | API auth, Docker sandbox, resource limits (ADR-006) |
+| **5** | Persistent memory lifecycle + retrieval (ADR-007) |
+| **4.x** | Firecracker/VM sandbox adapter swap |
+| **5.x** | Quality engine + bounded repair |
+| **6** | GitHub/browser integrations + Integration Center (ADR-008) |
+| **7** | Voice channel STT/TTS + conversational UI (ADR-009) |
+| **7.x** | Model budgets/fallback intelligence + Cursor packaging |
+| **8** | Proactive scheduler/monitor/notifications (ADR-010) |
+| **9 M1** | Conversation substrate + Assistant API/UI (ADR-011) |
+| **9 M2** | Hybrid LLM + heuristic IntentRouter (ADR-012) |
+| **9 M3** | Semantic memory + ContextAssembler (ADR-013) |
+| **9 M4** | Model registry + DB budget enforcement (done — ADR-014) |
+| **9 M5** | Unified inbox UX (not started) |
+| **10+** | Voice polish, gated computer backends — see JARVIS_ROADMAP.md |
 
 ## 10. Risks and trade-offs
 

@@ -1,4 +1,4 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8100";
 
 export type Project = {
   id: string;
@@ -45,12 +45,313 @@ export type AgentDefinition = {
 
 export type MemoryEntry = {
   id: string;
-  project_id: string;
+  project_id: string | null;
+  created_by_id?: string | null;
+  scope: string;
   category: string;
+  status: string;
   title: string;
   content: string;
+  source: string;
+  source_ref?: string | null;
+  confidence: number;
+  verification_status: string;
+  expires_at?: string | null;
+  review_at?: string | null;
+  superseded_by_id?: string | null;
+  embedding_ref?: string | null;
   extra_data: Record<string, unknown>;
   created_at: string;
+  updated_at?: string | null;
+};
+
+export type MemorySearchResponse = {
+  query: string;
+  hits: Array<{
+    memory: MemoryEntry;
+    score: number;
+    provenance: Record<string, unknown>;
+  }>;
+  retrieval_mode: string;
+  wrapped_context: string;
+};
+
+export type AssistantContextSource = {
+  kind: string;
+  ref: string;
+  title: string;
+  score?: number | null;
+  scope?: string | null;
+  content_preview?: string | null;
+  provenance?: Record<string, unknown>;
+};
+
+export type MemoryConflict = {
+  left: MemoryEntry;
+  right: MemoryEntry;
+  reason: string;
+};
+
+export type MemoryDuplicateGroup = {
+  fingerprint: string;
+  entries: MemoryEntry[];
+};
+
+export type IntegrationCapability = {
+  id: string;
+  name: string;
+  description: string;
+  read_only: boolean;
+  permission_scopes: string[];
+  risk: string;
+  requires_approval: boolean;
+  idempotent: boolean;
+  cancellable: boolean;
+  enabled: boolean;
+};
+
+export type IntegrationStatus = {
+  integration_id: string;
+  kind: string;
+  display_name: string;
+  enabled: boolean;
+  connected: boolean;
+  auth_configured: boolean;
+  message: string;
+  capabilities: IntegrationCapability[];
+  permission_scopes: string[];
+  recent_errors: string[];
+};
+
+export type IntegrationAudit = {
+  id: string;
+  integration_id: string;
+  capability_id: string;
+  project_id: string | null;
+  status: string;
+  message: string;
+  error: string | null;
+  arguments_redacted: Record<string, unknown>;
+  output_redacted: Record<string, unknown>;
+  created_at: string;
+  finished_at: string | null;
+};
+
+export type IntegrationCredentialMeta = {
+  id: string;
+  integration_id: string;
+  key_name: string;
+  token_prefix: string;
+  scopes: string;
+  user_id: string | null;
+  project_id: string | null;
+  created_at: string | null;
+  rotated_at: string | null;
+};
+
+export type ConversationMessage = {
+  id: string;
+  sequence: number;
+  role: string;
+  content: string;
+  status: string;
+  requires_approval: boolean;
+  pending_action: Record<string, unknown>;
+  intent_route: Record<string, unknown>;
+  memory_titles: unknown[];
+  voice_turn_id: string | null;
+  execution_session_id: string | null;
+  recommendation_id: string | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+  context_sources?: AssistantContextSource[];
+  memory_retrieval_mode?: string | null;
+  keyword_fallback?: boolean;
+  extra_data?: Record<string, unknown>;
+};
+
+export type Conversation = {
+  id: string;
+  project_id: string | null;
+  title: string;
+  status: string;
+  channel: string;
+  voice_session_id: string | null;
+  created_at: string;
+  updated_at: string;
+  messages: ConversationMessage[];
+};
+
+export type AssistantMessageResponse = {
+  conversation_id: string;
+  message_id: string;
+  user_message_id: string | null;
+  sequence: number;
+  role: string;
+  content: string;
+  status: string;
+  requires_approval: boolean;
+  pending_action: Record<string, unknown>;
+  intent_route: Record<string, unknown>;
+  memory_titles: unknown[];
+  context_sources?: AssistantContextSource[];
+  memory_retrieval_mode?: string | null;
+  keyword_fallback?: boolean;
+  execution_session_id: string | null;
+  recommendation_id: string | null;
+  voice_turn_id: string | null;
+  error: string | null;
+  idempotent: boolean;
+  created_at: string | null;
+  finished_at: string | null;
+};
+
+export type AssistantInbox = {
+  pending_messages: Array<Record<string, unknown>>;
+  awaiting_executions: Array<{
+    type: string;
+    execution_session_id: string;
+    project_id: string;
+    request_text: string;
+    status: string;
+    created_at: string | null;
+  }>;
+  recommendations: Array<Record<string, unknown>>;
+  notifications: Array<Record<string, unknown>>;
+};
+
+export type VoiceStatus = {
+  voice_enabled: boolean;
+  stt_provider: string;
+  stt_configured: boolean;
+  tts_provider: string;
+  tts_configured: boolean;
+  max_audio_bytes: number;
+  request_timeout_seconds: number;
+  audio_retention: string;
+  always_on_listening: boolean;
+  voice_identity_auth: boolean;
+  note: string;
+};
+
+export type VoiceTurn = {
+  id: string;
+  role: string;
+  text: string;
+  stt_confidence: number | null;
+  requires_approval: boolean;
+  pending_action: Record<string, unknown>;
+  intent_route: Record<string, unknown>;
+  execution_session_id: string | null;
+  tts_unavailable_reason: string | null;
+  created_at: string;
+};
+
+export type VoiceSession = {
+  id: string;
+  project_id: string | null;
+  status: string;
+  settings: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+  turns: VoiceTurn[];
+};
+
+export type ProactiveStatus = {
+  enabled: boolean;
+  default_autonomy_level: string;
+  level4_implemented: boolean;
+  workflows: number;
+  open_recommendations: number;
+  forbidden_auto_actions: string[];
+  level3_default_allowlist: string[];
+  note: string;
+};
+
+export type ProactiveSchedule = {
+  id: string;
+  name: string;
+  kind: string;
+  workflow_type: string;
+  interval_seconds: number | null;
+  cron_expr: string | null;
+  timezone: string;
+  project_id: string | null;
+  enabled: boolean;
+  paused: boolean;
+  requires_approval: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+};
+
+export type ProactiveEvent = {
+  id: string;
+  source: string;
+  event_type: string;
+  title: string;
+  severity: string;
+  processed: boolean;
+  untrusted: boolean;
+  project_id: string | null;
+  created_at: string;
+};
+
+export type ProactiveRecommendation = {
+  id: string;
+  title: string;
+  summary: string;
+  priority: string;
+  impact: string;
+  status: string;
+  fingerprint: string;
+  provenance: Record<string, unknown>;
+  proposed_action: string | null;
+  requires_approval: boolean;
+  autonomy_min_level: string;
+  project_id: string | null;
+  execution_session_id: string | null;
+  created_at: string;
+};
+
+export type AppNotification = {
+  id: string;
+  category: string;
+  priority: string;
+  title: string;
+  body: string;
+  read: boolean;
+  project_id: string | null;
+  execution_session_id: string | null;
+  recommendation_id: string | null;
+  channels: Record<string, boolean>;
+  created_at: string;
+};
+
+export type VoiceReply = {
+  text: string;
+  intent_domain: string | null;
+  intent_action: string | null;
+  requires_approval: boolean;
+  pending_action: {
+    kind: string;
+    summary: string;
+    requires_confirmation: boolean;
+    execution_session_id?: string | null;
+    intent_action?: string | null;
+    payload?: Record<string, unknown>;
+  } | null;
+  speech: {
+    format: string;
+    sample_rate_hz: number;
+    audio_base64: string | null;
+    unavailable_reason: string | null;
+    provider: string;
+    voice: string | null;
+  } | null;
+  memory_titles: string[];
+  turn_id: string | null;
 };
 
 export type OverviewStats = {
@@ -78,6 +379,63 @@ export type AIStatus = {
   daily_budget_usd: number;
   request_timeout_seconds: number;
   note: string;
+};
+
+export type AIUsageSummary = {
+  total_cost_usd: number;
+  total_tokens: number;
+  denied_or_failed_events: number;
+  by_model: Array<{
+    provider: string;
+    model: string;
+    cost_usd: number;
+    tokens: number;
+    calls: number;
+  }>;
+  daily_spend_usd: number;
+  monthly_spend_usd: number;
+  daily_budget_usd: number;
+  monthly_budget_usd: number;
+  daily_remaining_usd: number;
+  monthly_remaining_usd: number;
+  warn_ratio: number;
+  max_request_usd: number;
+  outstanding_reservations_usd: number;
+  pricing_note: string;
+  limits: Array<{
+    id: string;
+    scope_type: string;
+    scope_id: string | null;
+    period: string;
+    limit_usd: number;
+    warn_ratio: number;
+    max_request_usd: number | null;
+    enabled: boolean;
+  }>;
+};
+
+export type AIRoutingInfo = {
+  any_configured: boolean;
+  budget_enforcement: boolean;
+  last_decision: {
+    provider: string;
+    model: string;
+    tier: string;
+    task_class: string;
+    rationale: string;
+    pricing_unknown: boolean;
+  } | null;
+  models: Array<{
+    provider: string;
+    model: string;
+    capabilities: string[];
+    performance_tier: string;
+    pricing_unknown: boolean;
+    pricing_source: string;
+    notes: string;
+    suitable_tasks: string[];
+  }>;
+  pricing_note: string;
 };
 
 export type ExecutionSession = {
@@ -208,6 +566,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(`${response.status} ${response.statusText}: ${body}`);
   }
 
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
   return response.json() as Promise<T>;
 }
 
@@ -259,22 +621,76 @@ export const api = {
     list: () => request<AgentDefinition[]>("/api/v1/agents"),
   },
   memory: {
-    list: (projectId?: string) =>
-      request<MemoryEntry[]>(
-        projectId ? `/api/v1/memory?project_id=${projectId}` : "/api/v1/memory",
-      ),
-    create: (payload: {
-      project_id: string;
-      category: string;
-      title: string;
-      content: string;
-    }) =>
+    list: (params?: {
+      projectId?: string;
+      scope?: string;
+      status?: string;
+      category?: string;
+      includeGlobal?: boolean;
+    }) => {
+      const q = new URLSearchParams();
+      if (params?.projectId) q.set("project_id", params.projectId);
+      if (params?.scope) q.set("scope", params.scope);
+      if (params?.status) q.set("status", params.status);
+      if (params?.category) q.set("category", params.category);
+      if (params?.includeGlobal) q.set("include_global", "true");
+      const qs = q.toString();
+      return request<MemoryEntry[]>(`/api/v1/memory${qs ? `?${qs}` : ""}`);
+    },
+    create: (payload: Record<string, unknown>) =>
       request<MemoryEntry>("/api/v1/memory", {
         method: "POST",
         body: JSON.stringify(payload),
       }),
+    search: (payload: {
+      query: string;
+      project_id?: string;
+      include_global?: boolean;
+      limit?: number;
+    }) =>
+      request<MemorySearchResponse>("/api/v1/memory/search", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    approve: (id: string) =>
+      request<MemoryEntry>(`/api/v1/memory/${id}/approve`, { method: "POST" }),
+    reject: (id: string) =>
+      request<MemoryEntry>(`/api/v1/memory/${id}/reject`, { method: "POST" }),
+    archive: (id: string) =>
+      request<MemoryEntry>(`/api/v1/memory/${id}/archive`, { method: "POST" }),
+    restore: (id: string) =>
+      request<MemoryEntry>(`/api/v1/memory/${id}/restore`, { method: "POST" }),
+    remove: (id: string) =>
+      request<void>(`/api/v1/memory/${id}`, { method: "DELETE" }),
+    duplicates: (projectId?: string) => {
+      const q = projectId ? `?project_id=${projectId}` : "";
+      return request<MemoryDuplicateGroup[]>(`/api/v1/memory/duplicates${q}`);
+    },
+    conflicts: (projectId?: string) => {
+      const q = projectId ? `?project_id=${projectId}` : "";
+      return request<MemoryConflict[]>(`/api/v1/memory/conflicts${q}`);
+    },
   },
   aiStatus: () => request<AIStatus>("/api/v1/ai/status"),
+  aiRouting: () => request<AIRoutingInfo>("/api/v1/ai/routing"),
+  aiUsage: (projectId?: string) => {
+    const q = projectId ? `?project_id=${projectId}` : "";
+    return request<AIUsageSummary>(`/api/v1/ai/usage${q}`);
+  },
+  aiBudgets: () => request<AIUsageSummary>("/api/v1/ai/budgets"),
+  updateAiBudget: (payload: {
+    scope_type: string;
+    scope_id?: string | null;
+    period: string;
+    limit_usd: number;
+    warn_ratio?: number;
+    max_request_usd?: number;
+    enabled?: boolean;
+  }) =>
+    request<Record<string, unknown>>("/api/v1/ai/budgets", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   executions: {
     list: (projectId?: string) =>
       request<ExecutionSession[]>(
@@ -329,6 +745,241 @@ export const api = {
   sandbox: {
     status: () => request<Record<string, unknown>>("/api/v1/sandbox/status"),
     worktrees: () => request<Array<Record<string, unknown>>>("/api/v1/sandbox/worktrees"),
+  },
+  proactive: {
+    status: () => request<ProactiveStatus>("/api/v1/proactive/status"),
+    tick: () =>
+      request<Record<string, unknown>>("/api/v1/proactive/tick", { method: "POST" }),
+    getSettings: (projectId?: string) =>
+      request<Record<string, unknown>>(
+        projectId
+          ? `/api/v1/proactive/settings?project_id=${projectId}`
+          : "/api/v1/proactive/settings",
+      ),
+    updateSettings: (payload: {
+      autonomy_level: string;
+      monitoring_enabled?: boolean;
+      allowed_action_categories?: string[];
+      project_id?: string;
+    }) =>
+      request<Record<string, unknown>>("/api/v1/proactive/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+    listSchedules: (projectId?: string) =>
+      request<ProactiveSchedule[]>(
+        projectId
+          ? `/api/v1/proactive/schedules?project_id=${projectId}`
+          : "/api/v1/proactive/schedules",
+      ),
+    createSchedule: (payload: Record<string, unknown>) =>
+      request<ProactiveSchedule>("/api/v1/proactive/schedules", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    pauseSchedule: (id: string) =>
+      request<ProactiveSchedule>(`/api/v1/proactive/schedules/${id}/pause`, {
+        method: "POST",
+      }),
+    resumeSchedule: (id: string) =>
+      request<ProactiveSchedule>(`/api/v1/proactive/schedules/${id}/resume`, {
+        method: "POST",
+      }),
+    cancelSchedule: (id: string) =>
+      request<ProactiveSchedule>(`/api/v1/proactive/schedules/${id}/cancel`, {
+        method: "POST",
+      }),
+    listEvents: (projectId?: string) =>
+      request<ProactiveEvent[]>(
+        projectId
+          ? `/api/v1/proactive/events?project_id=${projectId}`
+          : "/api/v1/proactive/events",
+      ),
+    listRecommendations: (projectId?: string) =>
+      request<ProactiveRecommendation[]>(
+        projectId
+          ? `/api/v1/proactive/recommendations?project_id=${projectId}`
+          : "/api/v1/proactive/recommendations",
+      ),
+    dismissRecommendation: (id: string) =>
+      request<ProactiveRecommendation>(`/api/v1/proactive/recommendations/${id}/dismiss`, {
+        method: "POST",
+      }),
+    listNotifications: (unreadOnly = false) =>
+      request<AppNotification[]>(
+        `/api/v1/proactive/notifications?unread_only=${unreadOnly}`,
+      ),
+    readNotification: (id: string) =>
+      request<{ ok: boolean }>(`/api/v1/proactive/notifications/${id}/read`, {
+        method: "POST",
+      }),
+    dismissNotification: (id: string) =>
+      request<{ ok: boolean }>(`/api/v1/proactive/notifications/${id}/dismiss`, {
+        method: "POST",
+      }),
+  },
+  assistant: {
+    listConversations: (projectId?: string) =>
+      request<Conversation[]>(
+        projectId
+          ? `/api/v1/assistant/conversations?project_id=${projectId}`
+          : "/api/v1/assistant/conversations",
+      ),
+    createConversation: (payload?: {
+      project_id?: string;
+      title?: string;
+      channel?: string;
+    }) =>
+      request<Conversation>("/api/v1/assistant/conversations", {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      }),
+    getConversation: (id: string) =>
+      request<Conversation>(`/api/v1/assistant/conversations/${id}`),
+    archiveConversation: (id: string) =>
+      request<Conversation>(`/api/v1/assistant/conversations/${id}/archive`, {
+        method: "POST",
+      }),
+    postMessage: (
+      id: string,
+      payload: {
+        text: string;
+        client_request_id?: string;
+        confirm_execution?: boolean;
+        stream?: boolean;
+      },
+    ) =>
+      request<AssistantMessageResponse>(
+        `/api/v1/assistant/conversations/${id}/messages`,
+        {
+          method: "POST",
+          body: JSON.stringify({ ...payload, stream: false }),
+        },
+      ),
+    streamMessageUrl: (id: string) =>
+      `${API_URL}/api/v1/assistant/conversations/${id}/messages`,
+    inbox: (projectId?: string) =>
+      request<AssistantInbox>(
+        projectId
+          ? `/api/v1/assistant/inbox?project_id=${projectId}`
+          : "/api/v1/assistant/inbox",
+      ),
+  },
+  voice: {
+    status: () => request<VoiceStatus>("/api/v1/voice/status"),
+    createSession: (payload?: {
+      project_id?: string;
+      settings?: {
+        tts_voice?: string;
+        tts_speed?: number;
+        auto_speak?: boolean;
+        language?: string | null;
+      };
+    }) =>
+      request<VoiceSession>("/api/v1/voice/sessions", {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      }),
+    listSessions: (projectId?: string) =>
+      request<VoiceSession[]>(
+        projectId
+          ? `/api/v1/voice/sessions?project_id=${projectId}`
+          : "/api/v1/voice/sessions",
+      ),
+    getSession: (id: string) =>
+      request<VoiceSession>(`/api/v1/voice/sessions/${id}`),
+    updateSettings: (
+      id: string,
+      settings: {
+        tts_voice?: string;
+        tts_speed?: number;
+        auto_speak?: boolean;
+        language?: string | null;
+      },
+    ) =>
+      request<VoiceSession>(`/api/v1/voice/sessions/${id}/settings`, {
+        method: "PATCH",
+        body: JSON.stringify({ settings }),
+      }),
+    transcribe: async (id: string, blob: Blob) => {
+      const form = new FormData();
+      form.append("audio", blob, "utterance.webm");
+      const res = await fetch(`${API_URL}/api/v1/voice/sessions/${id}/transcribe`, {
+        method: "POST",
+        body: form,
+      });
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(detail || `Transcription failed (${res.status})`);
+      }
+      return res.json() as Promise<{
+        text: string;
+        confidence: number;
+        language: string | null;
+        provider: string;
+        preview: boolean;
+      }>;
+    },
+    submitTurn: (
+      id: string,
+      payload: {
+        text: string;
+        client_request_id?: string;
+        confirm_execution?: boolean;
+        speak?: boolean;
+      },
+    ) =>
+      request<VoiceReply>(`/api/v1/voice/sessions/${id}/turns`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    speak: (id: string, text: string) =>
+      request<VoiceReply["speech"]>(`/api/v1/voice/sessions/${id}/speak`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }),
+    interrupt: (id: string) =>
+      request<VoiceSession>(`/api/v1/voice/sessions/${id}/interrupt`, {
+        method: "POST",
+      }),
+    cancel: (id: string) =>
+      request<VoiceSession>(`/api/v1/voice/sessions/${id}/cancel`, {
+        method: "POST",
+      }),
+  },
+  integrations: {
+    list: () => request<IntegrationStatus[]>("/api/v1/integrations"),
+    get: (id: string) => request<IntegrationStatus>(`/api/v1/integrations/${id}`),
+    activity: (limit = 50) =>
+      request<IntegrationAudit[]>(`/api/v1/integrations/activity?limit=${limit}`),
+    connect: (
+      id: string,
+      payload: { secret: string; scopes?: string; key_name?: string; project_id?: string },
+    ) =>
+      request<{ ok: boolean; credential: IntegrationCredentialMeta }>(
+        `/api/v1/integrations/${id}/connect`,
+        { method: "POST", body: JSON.stringify(payload) },
+      ),
+    credentials: (id: string) =>
+      request<IntegrationCredentialMeta[]>(`/api/v1/integrations/${id}/credentials`),
+    revoke: (id: string, credentialId: string) =>
+      request<void>(`/api/v1/integrations/${id}/credentials/${credentialId}`, {
+        method: "DELETE",
+      }),
+    invoke: (
+      id: string,
+      payload: {
+        capability_id: string;
+        arguments?: Record<string, unknown>;
+        project_id?: string;
+        approved?: boolean;
+        dry_run?: boolean;
+      },
+    ) =>
+      request<Record<string, unknown>>(`/api/v1/integrations/${id}/invoke`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
   },
 };
 

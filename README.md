@@ -17,6 +17,25 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and:
 - [ADR-003 JARVIS extensibility](docs/ADR-003-jarvis-extensibility.md)
 - [ADR-004 Phase 3 Project Intelligence](docs/ADR-004-phase3-intelligence.md)
 - [ADR-005 Phase 4 Autonomous Developer](docs/ADR-005-phase4-autonomous.md)
+- [ADR-006 Phase 4.5 Security Hardening](docs/ADR-006-phase45-security-hardening.md)
+- [ADR-007 Phase 5 Persistent Memory](docs/ADR-007-phase5-persistent-memory.md)
+- [ADR-008 Phase 6 Integrations](docs/ADR-008-phase6-integrations.md)
+- [ADR-009 Phase 7 Voice](docs/ADR-009-phase7-voice.md)
+- [ADR-010 Phase 8 Proactive](docs/ADR-010-phase8-proactive.md)
+- [ADR-011 Phase 9 Unified Intelligence](docs/ADR-011-phase9-unified-intelligence.md)
+- [ADR-014 Model routing & budgets](docs/ADR-014-phase9-model-routing-budgets.md)
+- [Phase 9 architecture audit](docs/PHASE9_ARCHITECTURE_AUDIT.md)
+- [Phase 9 implementation plan](docs/PHASE9_IMPLEMENTATION_PLAN.md)
+- [Phase 9 M4 completion](docs/PHASE9_M4_COMPLETION_REPORT.md)
+- [Integrations setup](docs/INTEGRATIONS.md)
+- [Voice setup](docs/VOICE.md)
+- [Proactive setup](docs/PROACTIVE.md)
+- [Phase 4 validation report](docs/PHASE4_VALIDATION_REPORT.md)
+- [Phase 4.5 completion report](docs/PHASE45_COMPLETION_REPORT.md)
+- [Phase 5 completion report](docs/PHASE5_COMPLETION_REPORT.md)
+- [Phase 6 completion report](docs/PHASE6_COMPLETION_REPORT.md)
+- [Phase 7 completion report](docs/PHASE7_COMPLETION_REPORT.md)
+- [Phase 8 completion report](docs/PHASE8_COMPLETION_REPORT.md)
 
 ## Stack
 
@@ -31,11 +50,19 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and:
 
 ## Quick start
 
+### Ports (Phase 9 M3+)
+
+| Service | URL |
+|---------|-----|
+| Dashboard | http://localhost:3100 |
+| API | http://localhost:8100 |
+| API docs | http://localhost:8100/docs |
+
 ### 1. Environment
 
 ```bash
 cp .env.example .env
-# Required for planning/agents:
+# Required for planning/agents / live embeddings:
 # OPENAI_API_KEY=sk-...
 ```
 
@@ -49,11 +76,23 @@ uv pip install -e ".[dev]"
 alembic upgrade head
 ```
 
-### 3. API
+### 3. API + frontend (preferred)
 
 ```bash
+# From repo root — loads .env and clears stale API_PORT/CORS overrides
+make api    # http://localhost:8100  (docs: /docs)
+make web    # http://localhost:3100
+```
+
+If you start processes manually, **unset stale shell exports** first. Environment variables beat `.env`, so leftover `API_PORT=8000` / `API_CORS_ORIGINS=http://localhost:3000` / `NEXT_PUBLIC_API_URL=http://localhost:8000` will break CORS and the UI:
+
+```bash
+unset API_CORS_ORIGINS API_PORT NEXT_PUBLIC_API_URL
+set -a && source .env && set +a
 cd apps/api && source .venv/bin/activate
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --host 0.0.0.0 --reload --port 8100
+# other terminal:
+cd apps/web && npm run dev -- --hostname 0.0.0.0 --port 3100
 ```
 
 ### 4. Worker (required for agent execution)
@@ -64,17 +103,12 @@ python -m app.workers.runner
 # or: make worker
 ```
 
-### 5. Frontend
+### 5. URLs
 
-```bash
-cd apps/web
-npm install
-npm run dev -- --hostname 127.0.0.1 --port 3000
-```
-
-- Dashboard: http://127.0.0.1:3000  
-- Live Execution: http://127.0.0.1:3000/execution  
-- API docs: http://127.0.0.1:8000/docs  
+- Dashboard: http://127.0.0.1:3100  
+- Live Execution: http://127.0.0.1:3100/execution  
+- Assistant: http://127.0.0.1:3100/assistant  
+- API docs: http://127.0.0.1:8100/docs  
 
 ### 6. Full Compose
 
@@ -82,6 +116,7 @@ npm run dev -- --hostname 127.0.0.1 --port 3000
 docker compose up --build
 ```
 
+Compose maps UI **3100** and API **8100**; do not use `docker compose down -v` (that deletes DB volumes).
 ## Phase 2 workflow
 
 1. Register a project.
@@ -106,18 +141,65 @@ make test
 
 ## Environment variables
 
-See [.env.example](.env.example). Phase 2 additions:
+See [.env.example](.env.example). Notable settings:
 
-- `WORKER_CONCURRENCY`, `WORKER_JOB_TIMEOUT_SECONDS`, `WORKER_MAX_ATTEMPTS`
-- `FILE_LEASE_TTL_SECONDS`
-- `REDIS_QUEUE_KEY`
+- Worker: `WORKER_CONCURRENCY`, `WORKER_JOB_TIMEOUT_SECONDS`, `FILE_LEASE_TTL_SECONDS`
+- Auth (Phase 4.5): `DEVOS_AUTH_REQUIRED`, `DEVOS_API_TOKEN` / `DEVOS_API_TOKENS`
+- Sandbox: `SANDBOX_BACKEND=local_process|docker`, `SANDBOX_ENABLE_NETWORK`, memory/CPU/pids/output limits
+
+**Authentication:** CORS is not auth. When `DEVOS_AUTH_REQUIRED=true`, send `Authorization: Bearer <token>` (SSE may use `?access_token=`).
+
+**Sandbox isolation:**
+
+| Backend | What it enforces | What it does not |
+|---------|------------------|------------------|
+| `local_process` | Worktree cwd jail, argv allow-list, rlimits, process-group kill | Container/network namespaces |
+| `docker` | Network-off container, worktree-only mount, non-root, cap-drop, cgroup limits | VM/Firecracker isolation |
 
 **Never commit real secrets.**
 
+## Memory (Phase 5)
+
+- **Memory Center** UI: `/memory` — filter, search, approve/reject/archive/delete, provenance.
+- Lifecycle: candidate → approved/rejected; archive/restore; supersede (history kept).
+- Global writes still require `approve_global=true`.
+- Agents receive only relevant approved memories, wrapped as data (not instructions).
+- Project Intelligence remains the codebase index; memory stores preferences/decisions/history.
+
+## Integrations (Phase 6)
+
+- **Integration Center** UI: `/integrations` — live connection status, capabilities, activity, disconnect.
+- GitHub: encrypted token vault; reads once connected; writes require explicit approval (no auto push/merge).
+- Controlled browser: http(s) fetch/extract with untrusted-content wrapping (not desktop control).
+- Computer adapter: disabled by default; no unrestricted host GUI.
+- See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
+## Voice (Phase 7)
+
+- **Voice** UI: `/voice` — push-to-talk, transcription preview/edit, conversation transcript, interrupt/stop.
+- STT/TTS via configurable providers (`openai` / `fake` / `disabled`); uses existing credentials.
+- Routes into IntentRouter, memory, and orchestration with the **same** approval rules as typed input.
+- No always-on listening; spoken text is never authorization.
+- See [docs/VOICE.md](docs/VOICE.md).
+
+## Proactive (Phase 8)
+
+- **Proactive Center** UI: `/proactive` — schedules, events, recommendations, notifications, autonomy.
+- Default autonomy **LEVEL 1** (recommend only). LEVEL 4 not implemented.
+- Persistent Postgres scheduler + event checkpoints; worker jobs on existing queue.
+- See [docs/PROACTIVE.md](docs/PROACTIVE.md).
+
+## Phase 9 M4 — Model routing & budgets
+
+- Configurable model registry + task-class routing via existing `ModelRouter` (ADR-014).
+- DB-backed budget limits/reservations; usage on Settings → Model & Usage.
+- See [PHASE9_M4_COMPLETION_REPORT.md](docs/PHASE9_M4_COMPLETION_REPORT.md).
+
 ## Next phases
 
-3. Deeper project intelligence / retrieval memory  
-4. Sandboxed worktree + shell execution behind leases  
-5. Quality engine + bounded repair  
-6. GitHub integration  
-7. Model router budgets + richer Cursor packaging  
+5.x Quality engine + bounded repair  
+9 M5 Unified inbox UX (see Phase 9 plan)  
+
+
+
+

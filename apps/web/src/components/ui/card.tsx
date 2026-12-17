@@ -10,7 +10,7 @@ export function Card({
   return (
     <div
       className={cn(
-        "rounded-lg border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]",
+        "rounded-2xl border border-stone-200/90 bg-[#fffcf8] shadow-[0_1px_0_rgba(255,255,255,0.8)_inset,0_10px_30px_rgba(28,25,23,0.04)]",
         className,
       )}
     >
@@ -29,11 +29,11 @@ export function CardHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-4 py-3">
+    <div className="flex items-start justify-between gap-3 border-b border-stone-100 px-5 py-4">
       <div>
-        <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
+        <h2 className="text-sm font-semibold tracking-tight text-stone-900">{title}</h2>
         {description ? (
-          <p className="mt-0.5 text-xs text-slate-500">{description}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-stone-500">{description}</p>
         ) : null}
       </div>
       {action}
@@ -48,5 +48,5 @@ export function CardBody({
   className?: string;
   children: React.ReactNode;
 }) {
-  return <div className={cn("p-4", className)}>{children}</div>;
+  return <div className={cn("p-5", className)}>{children}</div>;
 }

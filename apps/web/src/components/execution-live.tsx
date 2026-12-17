@@ -93,7 +93,9 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
       "execution.completed",
       "execution.failed",
       "execution.cancelled",
-    ].forEach((type) => source.addEventListener(type, handler as EventListener));
+    ].forEach((type) =>
+      source.addEventListener(type, handler as unknown as EventListener),
+    );
 
     source.onerror = () => {
       // Browser will reconnect; also poll as backup

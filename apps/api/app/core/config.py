@@ -12,7 +12,8 @@ def _env_files() -> tuple[str, ...]:
     here = Path(__file__).resolve()
     candidates = [
         Path.cwd() / ".env",
-        here.parents[3] / ".env",  # repo root when installed as apps/api/app/core
+        here.parents[4] / ".env",  # repo root: apps/api/app/core → parents[4]
+        here.parents[3] / ".env",  # apps/
         here.parents[2] / ".env",  # apps/api/.env
     ]
     return tuple(str(path) for path in candidates if path.is_file())
@@ -29,10 +30,15 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", alias="DEVOS_LOG_LEVEL")
     secret_key: str = Field(default="dev-only-change-me", alias="DEVOS_SECRET_KEY")
 
+    # Auth — CORS is not authentication. Set DEVOS_AUTH_REQUIRED=true in shared/prod.
+    auth_required: bool = Field(default=False, alias="DEVOS_AUTH_REQUIRED")
+    api_token: str | None = Field(default=None, alias="DEVOS_API_TOKEN")
+    api_tokens: str | None = Field(default=None, alias="DEVOS_API_TOKENS")
+
     api_host: str = Field(default="0.0.0.0", alias="API_HOST")
-    api_port: int = Field(default=8000, alias="API_PORT")
+    api_port: int = Field(default=8100, alias="API_PORT")
     api_cors_origins: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["http://localhost:3000"],
+        default_factory=lambda: ["http://localhost:3100"],
         alias="API_CORS_ORIGINS",
     )
 
@@ -50,8 +56,58 @@ class Settings(BaseSettings):
         alias="ANTHROPIC_DEFAULT_MODEL",
     )
 
+    # Phase 6 integrations (optional — prefer encrypted vault over env for tokens)
+    github_token: str | None = Field(default=None, alias="GITHUB_TOKEN")
+    github_api_base: str = Field(default="https://api.github.com", alias="GITHUB_API_BASE")
+    browser_enabled: bool = Field(default=True, alias="BROWSER_INTEGRATION_ENABLED")
+    browser_max_bytes: int = Field(default=512_000, alias="BROWSER_MAX_BYTES")
+    browser_timeout_seconds: int = Field(default=20, alias="BROWSER_TIMEOUT_SECONDS")
+    computer_enabled: bool = Field(default=False, alias="COMPUTER_INTEGRATION_ENABLED")
+    integrations_allow_env_tokens: bool = Field(
+        default=True,
+        alias="INTEGRATIONS_ALLOW_ENV_TOKENS",
+    )
+
+    # Phase 7 voice (opt-in channel — not always-on listening)
+    voice_enabled: bool = Field(default=True, alias="VOICE_ENABLED")
+    voice_stt_provider: str = Field(default="auto", alias="VOICE_STT_PROVIDER")
+    voice_tts_provider: str = Field(default="auto", alias="VOICE_TTS_PROVIDER")
+    voice_stt_model: str = Field(default="whisper-1", alias="VOICE_STT_MODEL")
+    voice_tts_model: str = Field(default="tts-1", alias="VOICE_TTS_MODEL")
+    voice_tts_voice: str = Field(default="alloy", alias="VOICE_TTS_VOICE")
+    voice_max_audio_bytes: int = Field(default=5_000_000, alias="VOICE_MAX_AUDIO_BYTES")
+    voice_request_timeout_seconds: int = Field(default=60, alias="VOICE_REQUEST_TIMEOUT_SECONDS")
+
+    # Phase 8 proactive intelligence (default recommend-only)
+    proactive_enabled: bool = Field(default=True, alias="PROACTIVE_ENABLED")
+    proactive_tick_seconds: int = Field(default=60, alias="PROACTIVE_TICK_SECONDS")
+
     ai_daily_budget_usd: float = Field(default=25.0, alias="AI_DAILY_BUDGET_USD")
+    ai_monthly_budget_usd: float = Field(default=500.0, alias="AI_MONTHLY_BUDGET_USD")
+    ai_max_request_usd: float = Field(default=2.0, alias="AI_MAX_REQUEST_USD")
+    ai_budget_warn_ratio: float = Field(default=0.8, alias="AI_BUDGET_WARN_RATIO")
+    ai_budget_enforcement: bool = Field(default=True, alias="AI_BUDGET_ENFORCEMENT")
+    ai_unknown_token_cost_usd_per_1k: float = Field(
+        default=0.05, alias="AI_UNKNOWN_TOKEN_COST_USD_PER_1K"
+    )
+    ai_default_max_output_tokens: int = Field(default=4096, alias="AI_DEFAULT_MAX_OUTPUT_TOKENS")
     ai_request_timeout_seconds: int = Field(default=60, alias="AI_REQUEST_TIMEOUT_SECONDS")
+
+    # Phase 9 M2 — LLM-assisted intent (heuristic fallback always available)
+    jarvis_llm_intent: bool = Field(default=True, alias="JARVIS_LLM_INTENT")
+
+    # Phase 9 M3 — semantic memory / embeddings
+    embedding_provider: str = Field(default="auto", alias="EMBEDDING_PROVIDER")
+    embedding_model: str = Field(default="text-embedding-3-small", alias="EMBEDDING_MODEL")
+    embedding_hybrid_semantic_weight: float = Field(
+        default=0.55, alias="EMBEDDING_HYBRID_SEMANTIC_WEIGHT"
+    )
+    embedding_hybrid_keyword_weight: float = Field(
+        default=0.45, alias="EMBEDDING_HYBRID_KEYWORD_WEIGHT"
+    )
+    context_assembler_max_chars: int = Field(
+        default=12000, alias="CONTEXT_ASSEMBLER_MAX_CHARS"
+    )
 
     # Phase 2 worker / orchestration
     worker_id: str | None = Field(default=None, alias="DEVOS_WORKER_ID")
@@ -69,13 +125,22 @@ class Settings(BaseSettings):
     intelligence_max_file_bytes: int = Field(default=256_000, alias="INTELLIGENCE_MAX_FILE_BYTES")
     intelligence_chunk_chars: int = Field(default=4000, alias="INTELLIGENCE_CHUNK_CHARS")
 
-    # Phase 4 autonomous developer / sandbox
+    # Phase 4 / 4.5 autonomous developer / sandbox
     worktree_root: str = Field(default="/tmp/devos-worktrees", alias="DEVOS_WORKTREE_ROOT")
+    sandbox_backend: str = Field(default="local_process", alias="SANDBOX_BACKEND")
     sandbox_default_timeout_seconds: int = Field(default=120, alias="SANDBOX_DEFAULT_TIMEOUT_SECONDS")
     sandbox_max_output_bytes: int = Field(default=512_000, alias="SANDBOX_MAX_OUTPUT_BYTES")
     sandbox_enable_docker: bool = Field(default=False, alias="SANDBOX_ENABLE_DOCKER")
     sandbox_enable_network: bool = Field(default=False, alias="SANDBOX_ENABLE_NETWORK")
     sandbox_max_memory_mb: int = Field(default=512, alias="SANDBOX_MAX_MEMORY_MB")
+    sandbox_max_cpus: float = Field(default=1.0, alias="SANDBOX_MAX_CPUS")
+    sandbox_max_pids: int = Field(default=64, alias="SANDBOX_MAX_PIDS")
+    sandbox_enforce_nproc: bool = Field(default=False, alias="SANDBOX_ENFORCE_NPROC")
+    sandbox_docker_image: str = Field(
+        default="python:3.12-slim",
+        alias="SANDBOX_DOCKER_IMAGE",
+    )
+    sandbox_docker_user: str = Field(default="65534:65534", alias="SANDBOX_DOCKER_USER")
     autonomous_apply_writes: bool = Field(default=True, alias="AUTONOMOUS_APPLY_WRITES")
 
     @field_validator("api_cors_origins", mode="before")

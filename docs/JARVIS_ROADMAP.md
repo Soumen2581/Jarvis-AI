@@ -47,38 +47,46 @@ This document is an architectural requirement for future work. It does **not** a
 ### 1. JARVIS Core
 - Natural-language intent understanding and multi-domain coordination
 - Entry: `IntentRouter` → domain services
+- Phase 9 M1 (done): unified conversation API + `/assistant` UI + voice dual-write — see `ASSISTANT.md`, ADR-011
+- Phase 9 M2 (done): Hybrid LLM + heuristic IntentRouter — see ADR-012, `PHASE9_M2_COMPLETION_REPORT.md`
+- Phase 9 M3 (done): ContextAssembler + semantic/hybrid memory — see ADR-013, `PHASE9_M3_COMPLETION_REPORT.md`
+- Phase 9 M4 (done): model registry + DB budget enforcement — see ADR-014, `PHASE9_M4_COMPLETION_REPORT.md`
+- Phase 9 M5 (planned): unified inbox UX — see `PHASE9_IMPLEMENTATION_PLAN.md`
 - Depends on: Model Intelligence, Memory, Approvals, Event Bus
+- Must not create a parallel orchestrator
 
 ### 2. Memory Engine
-- Project memory + user-approved global memory
-- Phase 3: project intelligence index (`project_index_runs` / `indexed_chunks`) + lexical search
-- Semantic retrieval (`embedding_ref` → vector index) deferred to 3.x
-- Depends on: Postgres, optional vector extension/service, Approvals for global writes
-- Interface: `ProjectIntelligence` (no DB coupling for consumers)
+- Project memory + user-approved global memory with lifecycle (candidate/approved/archived/superseded)
+- Phase 3: project intelligence index (`project_index_runs` / `indexed_chunks`) + lexical search (codebase)
+- Phase 5: durable preferences/decisions/history with provenance, keyword retrieval, Memory Center UI
+- Semantic retrieval: Phase 9 M3 hybrid embeddings via `embedding_ref` + `memory_embeddings` (JSONB vectors; pgvector optional later)
+- Depends on: Postgres, Approvals for global writes, auth/ownership
+- Interfaces: `ProjectIntelligence` (code); memory services + `MemoryHit` / `MemoryContextBundle` (durable knowledge)
 
 ### 3. Developer Engine (current DevOS focus)
 - Repo analysis, planning DAG, agents, testing, PRs
 - Current: orchestrator, DAG, workers, leases, SSE, **project intelligence**
-- Next: sandboxed execution
+- Phase 4/4.5: worktrees + `LocalProcessSandbox` / `DockerSandbox` behind `SandboxAdapter`
 
 ### 4. Voice Engine
-- STT/TTS conversational channel
-- Interface only today (`VoiceEngine`); disabled implementation
-- Depends on: IntentRouter, audio providers, Approvals for outbound speech
+- STT/TTS conversational channel (push-to-talk)
+- Phase 7: modular STT/TTS providers, voice sessions/turns, dashboard `/voice`, same approvals as typed
+- Depends on: IntentRouter, audio providers, Approvals for outbound speech / consequential actions
 
 ### 5. Computer Interaction Engine
 - Controlled browser/desktop actions with least privilege
-- Interface only; always `executed=False` until real sandbox adapters exist
+- Phase 6: `BrowserAdapter` (HTTP fetch/extract) + `ComputerAdapter` (disabled; no privileged desktop backend)
+- Desktop remains `executed=False` unless explicitly enabled with a future permission-controlled backend
 - Depends on: Approvals, audit events, OS permission broker (future)
 
 ### 6. Proactive Intelligence Engine
 - Monitoring, notifications, scheduled workflows
-- Interface only; worker_jobs can host schedules later
-- Depends on: Event Bus, Approvals, queue
+- Phase 8: ProactiveEngine, Postgres scheduler, event checkpoints, recommendations, in-app notifications, autonomy 0–3
+- Depends on: Event Bus, Approvals, queue, memory, IntegrationService (optional polls)
 
 ### 7. Tool Integration Engine
 - GitHub, Docker, terminals, IDEs, MCP, external APIs
-- Registry exists; adapters enabled per-tool with risk/approval metadata
+- Phase 6: `IntegrationAdapter` / `IntegrationService`, encrypted vault, GitHub read + approved write, Integration Center
 - Depends on: CredentialStore, Approvals, audit logs
 
 ### 8. Model Intelligence Engine
@@ -105,13 +113,16 @@ This document is an architectural requirement for future work. It does **not** a
 | **3** ✅ | Project intelligence + lexical retrieval (embeddings reserved) | Memory Engine v1 |
 | **3.x** | Semantic embeddings / vector retrieval on `embedding_ref` | Memory Engine v1.1 |
 | **4** ✅ | Sandboxed worktree + autonomous coding behind leases/tools | Developer Engine execution |
-| **4.x** | Stronger container/Firecracker sandbox adapter | Hardened execution |
-| **5** | Quality engine + bounded repair | Developer autonomy |
-| **6** | GitHub/CI + external tool adapters | Tool Integration Engine |
-| **7** | Model budgets/fallback intelligence | Model Intelligence Engine |
-| **8** | JARVIS Core NLP routing across domains | Personal OS coordinator |
-| **9** | Proactive schedules/notifications | Proactive Engine |
-| **10** | Voice channel (opt-in) | Voice Engine |
+| **4.5** ✅ | API auth, Docker sandbox adapter, resource limits (ADR-006) | Hardened execution |
+| **4.x** | Firecracker/VM sandbox adapter | Stronger isolation |
+| **5** ✅ | Persistent personal/project memory lifecycle + retrieval (ADR-007) | Memory Engine v2 |
+| **5.x** | Quality engine + bounded repair | Developer autonomy |
+| **6** ✅ | GitHub/CI + browser adapters + Integration Center (ADR-008) | Tool Integration Engine |
+| **7** ✅ | Voice channel STT/TTS + conversational UI (ADR-009) | Voice Engine |
+| **7.x** | Model budgets/fallback intelligence | Model Intelligence Engine |
+| **8** ✅ | Proactive schedules/monitoring/notifications (ADR-010) | Proactive Engine |
+| **9** | Unified JARVIS Intelligence — conversation + NLP intent + semantic memory (ADR-011; plan only) | Personal OS coordinator |
+| **10** | Voice UX hardening / streaming polish | Voice Engine |
 | **11** | Controlled computer use (heavily gated) | Computer Interaction Engine |
 
 ## Dependency graph (high level)

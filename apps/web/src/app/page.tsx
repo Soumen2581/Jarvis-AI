@@ -12,7 +12,6 @@ import {
 } from "@/lib/api";
 import { formatDate, taskStatusVariant } from "@/lib/status";
 
-
 export default async function OverviewPage() {
   let overviewError: string | null = null;
   let overview: OverviewStats | null = null;
@@ -31,19 +30,27 @@ export default async function OverviewPage() {
     overviewError =
       error instanceof Error
         ? error.message
-        : "Unable to reach DevOS API. Start the backend on port 8000.";
+        : "Unable to reach DevOS API. Start the backend on port 8100.";
   }
 
   return (
     <Shell
       title="Overview"
       description="Live control-plane metrics from PostgreSQL — no simulated agent activity."
+      actions={
+        <Link
+          href="/assistant"
+          className="inline-flex h-9 items-center rounded-xl bg-teal-700 px-3.5 text-sm font-medium text-white shadow-sm hover:bg-teal-800"
+        >
+          Open Assistant
+        </Link>
+      }
     >
       {overviewError ? (
         <Card>
           <CardBody>
             <p className="text-sm text-rose-700">API unreachable: {overviewError}</p>
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-stone-500">
               Run <code className="font-mono">docker compose up -d postgres redis</code> and{" "}
               <code className="font-mono">uvicorn app.main:app --reload</code> from{" "}
               <code className="font-mono">apps/api</code>.
@@ -85,39 +92,42 @@ export default async function OverviewPage() {
                 title="Recent tasks"
                 description="Persisted task records"
                 action={
-                  <Link href="/tasks" className="text-xs font-medium text-teal-700 hover:underline">
+                  <Link
+                    href="/tasks"
+                    className="text-xs font-medium text-teal-700 hover:underline"
+                  >
                     View all
                   </Link>
                 }
               />
               <CardBody className="p-0">
                 <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] uppercase tracking-wide text-slate-500">
+                  <thead className="border-b border-stone-100 bg-stone-50/80 text-[11px] uppercase tracking-wide text-stone-500">
                     <tr>
-                      <th className="px-4 py-2 font-medium">Title</th>
-                      <th className="px-4 py-2 font-medium">Status</th>
-                      <th className="px-4 py-2 font-medium">Agent</th>
-                      <th className="px-4 py-2 font-medium">Updated</th>
+                      <th className="px-5 py-2.5 font-medium">Title</th>
+                      <th className="px-5 py-2.5 font-medium">Status</th>
+                      <th className="px-5 py-2.5 font-medium">Agent</th>
+                      <th className="px-5 py-2.5 font-medium">Updated</th>
                     </tr>
                   </thead>
                   <tbody>
                     {tasks.slice(0, 8).map((task) => (
-                      <tr key={task.id} className="border-b border-slate-50 last:border-0">
-                        <td className="px-4 py-2.5 font-medium text-slate-900">{task.title}</td>
-                        <td className="px-4 py-2.5">
+                      <tr key={task.id} className="border-b border-stone-50 last:border-0">
+                        <td className="px-5 py-3 font-medium text-stone-900">{task.title}</td>
+                        <td className="px-5 py-3">
                           <Badge variant={taskStatusVariant(task.status)}>{task.status}</Badge>
                         </td>
-                        <td className="px-4 py-2.5 font-mono text-xs text-slate-600">
+                        <td className="px-5 py-3 font-mono text-xs text-stone-600">
                           {task.assigned_agent ?? "—"}
                         </td>
-                        <td className="px-4 py-2.5 text-xs text-slate-500">
+                        <td className="px-5 py-3 text-xs text-stone-500">
                           {formatDate(task.updated_at)}
                         </td>
                       </tr>
                     ))}
                     {tasks.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="px-4 py-8 text-center text-sm text-slate-500">
+                        <td colSpan={4} className="px-5 py-8 text-center text-sm text-stone-500">
                           No tasks yet. Register a project, then create a task.
                         </td>
                       </tr>
@@ -157,10 +167,10 @@ export default async function OverviewPage() {
                           {provider.configured ? "configured" : "missing key"}
                         </Badge>
                       </div>
-                      <p className="text-xs text-slate-500">{provider.message}</p>
+                      <p className="text-xs text-stone-500">{provider.message}</p>
                     </div>
                   ))}
-                  <p className="text-xs text-slate-500">{ai?.note}</p>
+                  <p className="text-xs text-stone-500">{ai?.note}</p>
                 </CardBody>
               </Card>
 
@@ -174,7 +184,7 @@ export default async function OverviewPage() {
                     </div>
                   ))}
                   {projects.length === 0 ? (
-                    <p className="text-sm text-slate-500">No projects registered.</p>
+                    <p className="text-sm text-stone-500">No projects registered.</p>
                   ) : null}
                 </CardBody>
               </Card>

@@ -1,0 +1,11 @@
+{
+  "started_at": "2026-11-25T00:54:43.665040+00:00",
+  "database": "localhost:5432/devos_test",
+  "real_llm": false,
+  "provider": null,
+  "checks": {},
+  "errors": [
+    "No OPENAI_API_KEY or ANTHROPIC_API_KEY configured. Live LLM FULL validation cannot proceed without fabricating results."
+  ],
+  "status": "blocked_missing_api_keys"
+}
