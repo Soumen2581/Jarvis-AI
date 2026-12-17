@@ -84,24 +84,30 @@ export function MCPCenter({
     );
   }
 
+  const isHermes = control?.active_runtime === "hermes";
+  const ownerLabel = isHermes ? "Hermes" : "OpenJarvis";
+  const ownerStatus = isHermes
+    ? (control?.hermes_status ?? "offline")
+    : (control?.openjarvis_status ?? "offline");
+
   return (
     <div className="space-y-6">
       <Card>
         <CardHeader
-          title="Central MCP Registry (Owned by OpenJarvis)"
-          description={control?.config.config_path ?? "config/openjarvis/mcp_servers.json"}
+          title={`Central MCP Registry (Owned by ${ownerLabel})`}
+          description={control?.config.config_path ?? ".envs/hermes-home/config.yaml"}
           action={
             <div className="flex items-center gap-2">
               <Badge
                 variant={
-                  control?.openjarvis_status === "ok"
+                  ownerStatus === "ok"
                     ? "success"
-                    : control?.openjarvis_status === "disabled"
+                    : ownerStatus === "disabled"
                       ? "muted"
                       : "danger"
                 }
               >
-                OpenJarvis: {control?.openjarvis_status ?? "offline"}
+                {ownerLabel}: {ownerStatus}
               </Badge>
               <Button variant="ghost" size="sm" onClick={() => void refresh()} disabled={refreshing}>
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
@@ -180,7 +186,7 @@ export function MCPCenter({
           {filteredTools.length === 0 ? (
             <p className="text-xs text-slate-400">
               {tools.length === 0
-                ? (control?.detail ?? "No tools discovered from OpenJarvis.")
+                ? (control?.detail ?? `No tools discovered from ${ownerLabel}.`)
                 : "No tools match the current filter."}
             </p>
           ) : (

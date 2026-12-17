@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from app.core.auth import AuthPrincipal, get_current_principal, require_operator
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import enforce_jarvis_rate_limit
+from app.integrations.hermes import HermesClient, HermesError
 from app.integrations.openjarvis import OpenJarvisClient, OpenJarvisError
 from app.schemas.jarvis_platform import (
     AssistantOrbState,
@@ -23,11 +24,13 @@ from app.schemas.jarvis_platform import (
     OpenJarvisTrace,
     ToolPermissionMeta,
 )
+from app.services.agent_runtime import resolve_active_runtime_name
 from app.services.realtime_hub import get_event_hub
 from app.services.tool_policy import (
     MCPConfigSnapshot,
     classify_tool_permission,
     enforce_requested_tools,
+    read_hermes_mcp_config,
     read_mcp_server_config,
 )
 
@@ -132,6 +135,8 @@ class AgentMessageRequest(BaseModel):
 
 class MCPControlResponse(BaseModel):
     openjarvis_status: str  # ok | offline | disabled
+    active_runtime: str | None = None
+    hermes_status: str | None = None  # ok | offline | disabled
     config: MCPConfigSnapshot
     tools: list[ToolPermissionMeta] = Field(default_factory=list)
     detail: str | None = None
@@ -277,21 +282,53 @@ async def get_mcp_control(
     settings: Settings = Depends(get_settings),
     client: OpenJarvisClient = Depends(get_openjarvis_client),
 ) -> MCPControlResponse:
+    active = resolve_active_runtime_name(settings)
+    if active == "hermes":
+        hermes_status = "offline"
+        detail: str | None = None
+        try:
+            await HermesClient.from_settings(settings).health()
+            hermes_status = "ok"
+        except HermesError as exc:
+            detail = str(exc)
+        cfg_snapshot, raw_tools = read_hermes_mcp_config(
+            status="connected" if hermes_status == "ok" else "offline"
+        )
+        tools = [classify_tool_permission(t) for t in raw_tools]
+        return MCPControlResponse(
+            openjarvis_status="disabled" if not settings.openjarvis_enabled else "ok",
+            active_runtime="hermes",
+            hermes_status=hermes_status,
+            config=cfg_snapshot,
+            tools=tools,
+            detail=detail,
+        )
+
     cfg_snapshot = read_mcp_server_config(settings=settings)
     if not settings.openjarvis_enabled:
         return MCPControlResponse(
             openjarvis_status="disabled",
+            active_runtime=active,
+            hermes_status="disabled",
             config=cfg_snapshot,
             tools=[],
-            detail="OpenJarvis is disabled (sole MCP owner).",
+            detail="No active MCP owner runtime is enabled.",
         )
     try:
         raw_tools = await client.list_tools(timeout=5.0)
         tools = [classify_tool_permission(t) for t in raw_tools]
-        return MCPControlResponse(openjarvis_status="ok", config=cfg_snapshot, tools=tools)
+        return MCPControlResponse(
+            openjarvis_status="ok",
+            active_runtime=active,
+            hermes_status="disabled",
+            config=cfg_snapshot,
+            tools=tools,
+        )
     except OpenJarvisError as exc:
         return MCPControlResponse(
             openjarvis_status="offline",
+            active_runtime=active,
+            hermes_status="disabled",
             config=cfg_snapshot,
             tools=[],
             detail=str(exc),

@@ -1348,6 +1348,8 @@ export type JarvisMCPTool = {
 
 export type JarvisMCPControl = {
   openjarvis_status: string;
+  active_runtime?: string | null;
+  hermes_status?: string | null;
   config: {
     config_path: string;
     exists: boolean;

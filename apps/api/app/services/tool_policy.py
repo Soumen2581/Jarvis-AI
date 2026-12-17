@@ -16,12 +16,14 @@ Security invariant (D16 / P0-5):
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
 from pathlib import Path
 from typing import Any
 
+import yaml
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings, get_settings
@@ -248,3 +250,130 @@ def read_mcp_server_config(
             )
         )
     return MCPConfigSnapshot(config_path=str(path), exists=True, servers=servers)
+
+
+def discover_devos_mcp_tools(repo_root: Path | None = None) -> list[dict[str, Any]]:
+    """Inspect ``@mcp.tool()`` declarations in ``packages/devos-mcp/server.py`` via AST.
+
+    Returns real tool names and first-line docstrings without spawning the stdio server.
+    """
+    root = repo_root or Path(__file__).resolve().parents[4]
+    server_file = root / "packages" / "devos-mcp" / "server.py"
+    if not server_file.is_file():
+        return []
+    try:
+        tree = ast.parse(server_file.read_text(encoding="utf-8"), filename=str(server_file))
+    except (OSError, SyntaxError):
+        return []
+
+    tools: list[dict[str, Any]] = []
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        is_mcp_tool = False
+        for dec in node.decorator_list:
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            if (
+                isinstance(target, ast.Attribute)
+                and target.attr == "tool"
+                and isinstance(target.value, ast.Name)
+                and target.value.id == "mcp"
+            ):
+                is_mcp_tool = True
+                break
+        if not is_mcp_tool:
+            continue
+        doc = (ast.get_docstring(node) or "").strip().splitlines()
+        tools.append(
+            {
+                "name": node.name,
+                "description": doc[0].strip() if doc else "",
+                "server": "devos",
+            }
+        )
+    return tools
+
+
+def read_hermes_mcp_config(
+    config_path: Path | None = None,
+    *,
+    repo_root: Path | None = None,
+    status: str = "configured",
+) -> tuple[MCPConfigSnapshot, list[dict[str, Any]]]:
+    """Read Hermes ``mcp_servers`` block without exposing any env/secret values."""
+    root = repo_root or Path(__file__).resolve().parents[4]
+    path = config_path or (root / ".envs" / "hermes-home" / "config.yaml")
+    if not path.is_file():
+        return (
+            MCPConfigSnapshot(
+                config_path=str(path),
+                exists=False,
+                servers=[],
+                note="Hermes config.yaml not found. Run ./scripts/hermes install or check .envs/hermes-home/config.yaml.",
+            ),
+            [],
+        )
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        return (
+            MCPConfigSnapshot(
+                config_path=str(path),
+                exists=True,
+                servers=[],
+                note=f"Failed to parse Hermes config.yaml: {exc}",
+            ),
+            [],
+        )
+
+    mcp_map = raw.get("mcp_servers") if isinstance(raw, dict) else None
+    if not isinstance(mcp_map, dict):
+        return (
+            MCPConfigSnapshot(
+                config_path=str(path),
+                exists=True,
+                servers=[],
+                note="No mcp_servers entries configured in Hermes config.yaml.",
+            ),
+            [],
+        )
+
+    devos_tools = discover_devos_mcp_tools(root)
+    servers: list[MCPServerSummary] = []
+    discovered_tools: list[dict[str, Any]] = []
+    for name, entry in mcp_map.items():
+        if not isinstance(entry, dict):
+            continue
+        enabled = bool(entry.get("enabled", True))
+        transport = "http" if entry.get("url") else "stdio"
+        args = entry.get("args")
+        target = entry.get("url")
+        if not target:
+            cmd = entry.get("command")
+            if cmd and isinstance(args, list) and args:
+                target = f"{cmd} {args[0]}"
+            elif cmd:
+                target = str(cmd)
+        tool_count = 0
+        if str(name) == "devos" and enabled:
+            tool_count = len(devos_tools)
+            discovered_tools.extend(devos_tools)
+        servers.append(
+            MCPServerSummary(
+                name=str(name),
+                transport=transport,
+                command_or_url=str(target) if target else None,
+                enabled=enabled,
+                status=status if enabled else "disabled",
+                tool_count=tool_count,
+            )
+        )
+    return (
+        MCPConfigSnapshot(
+            config_path=str(path),
+            exists=True,
+            servers=servers,
+            note="Hermes owns all MCP connections; DevOS enforces internal tool tokens and approval policy.",
+        ),
+        discovered_tools,
+    )

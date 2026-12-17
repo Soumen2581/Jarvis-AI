@@ -23,11 +23,11 @@ type BootCheck = {
 
 const INITIAL_CHECKS: BootCheck[] = [
   { id: "devos", label: "DEVOS CORE", status: "pending", detail: "Checking API..." },
-  { id: "openjarvis", label: "OPENJARVIS CONNECTION", status: "pending", detail: "Probing..." },
+  { id: "runtime", label: "HERMES RUNTIME", status: "pending", detail: "Probing..." },
   { id: "ollama", label: "INFERENCE RUNTIME", status: "pending", detail: "Probing Ollama..." },
   { id: "agents", label: "AGENT REGISTRY", status: "pending", detail: "Loading catalog..." },
   { id: "mcp", label: "MCP SERVICES", status: "pending", detail: "Checking registry..." },
-  { id: "voice", label: "VOICE INTERFACE", status: "pending", detail: "Checking flags..." },
+  { id: "voice", label: "VOICE INTERFACE", status: "pending", detail: "Checking voice stack..." },
 ];
 
 function greetingForHour(): string {
@@ -61,20 +61,25 @@ export function JarvisBootSequence() {
     setDone(false);
     setChecks(INITIAL_CHECKS);
 
-    const [healthRes, agentsRes, mcpRes] = await Promise.allSettled([
-      api.jarvis.health(),
-      api.jarvis.agents(),
-      api.jarvis.mcp(),
-    ]);
+    const [healthRes, agentsRes, mcpRes, voiceRes, specialistsRes, skillsRes] =
+      await Promise.allSettled([
+        api.jarvis.health(),
+        api.jarvis.agents(),
+        api.jarvis.mcp(),
+        api.voice.status(),
+        api.jarvis.hermes.specialists(),
+        api.jarvis.hermes.skills(),
+      ]);
 
     const next: BootCheck[] = [];
 
     if (healthRes.status === "fulfilled") {
       const h = healthRes.value;
       const svc = (name: string) => h.services.find((s) => s.name === name);
-      const oj = svc("openjarvis");
+      const useOpenJarvis = h.active_runtime === "openjarvis";
+      const runtimeSvc = useOpenJarvis ? svc("openjarvis") : (svc("hermes") ?? svc("openjarvis"));
       const ollama = svc("ollama");
-      const voice = svc("voice_daemon");
+      const voiceDaemon = svc("voice_daemon");
 
       next.push({
         id: "devos",
@@ -83,10 +88,15 @@ export function JarvisBootSequence() {
         detail: `API reachable · overall status: ${h.status}`,
       });
       next.push({
-        id: "openjarvis",
-        label: "OPENJARVIS CONNECTION",
-        status: oj?.status === "ok" ? "ok" : oj?.status === "disabled" ? "disabled" : "error",
-        detail: oj?.detail ?? oj?.endpoint ?? oj?.status ?? "not reported",
+        id: "runtime",
+        label: useOpenJarvis ? "OPENJARVIS CONNECTION" : "HERMES RUNTIME",
+        status:
+          runtimeSvc?.status === "ok"
+            ? "ok"
+            : runtimeSvc?.status === "disabled"
+              ? "disabled"
+              : "error",
+        detail: runtimeSvc?.detail ?? runtimeSvc?.endpoint ?? runtimeSvc?.status ?? "not reported",
       });
       next.push({
         id: "ollama",
@@ -95,53 +105,88 @@ export function JarvisBootSequence() {
           ollama?.status === "ok" ? "ok" : ollama?.status === "disabled" ? "disabled" : "error",
         detail: ollama?.detail ?? ollama?.endpoint ?? ollama?.status ?? "not reported",
       });
-      next.push({
-        id: "agents",
-        label: "AGENT REGISTRY",
-        status: agentsRes.status === "fulfilled" ? "ok" : "error",
-        detail:
-          agentsRes.status === "fulfilled"
-            ? `${agentsRes.value.agents.length} registered entries (${agentsRes.value.openjarvis_status})`
-            : agentsRes.reason instanceof Error
-              ? agentsRes.reason.message
-              : "Failed to query agents",
-      });
-      next.push({
-        id: "mcp",
-        label: "MCP SERVICES",
-        status:
-          mcpRes.status === "fulfilled"
-            ? mcpRes.value.openjarvis_status === "ok"
-              ? "ok"
-              : mcpRes.value.openjarvis_status === "disabled"
-                ? "disabled"
-                : "error"
-            : "error",
-        detail:
-          mcpRes.status === "fulfilled"
-            ? `${mcpRes.value.config.servers.length} servers · ${mcpRes.value.tools.length} tools`
-            : mcpRes.reason instanceof Error
-              ? mcpRes.reason.message
-              : "Failed to query MCP",
-      });
-      next.push({
-        id: "voice",
-        label: "VOICE INTERFACE",
-        status: h.flags.voice_daemon_enabled
-          ? voice?.status === "ok"
-            ? "ok"
-            : "error"
-          : "disabled",
-        detail: h.flags.voice_daemon_enabled
-          ? voice?.detail ?? "Desktop daemon enabled"
-          : "Push-to-talk ready; desktop daemon disabled by default",
-      });
+
+      if (!useOpenJarvis && specialistsRes.status === "fulfilled") {
+        const specCount = specialistsRes.value.specialists.length;
+        const skillInfo =
+          skillsRes.status === "fulfilled"
+            ? `${skillsRes.value.curated_count} curated skills (${skillsRes.value.count} total)`
+            : "skills loaded";
+        next.push({
+          id: "agents",
+          label: "AGENT REGISTRY",
+          status: runtimeSvc?.status === "ok" ? "ok" : "error",
+          detail: `${specCount} specialists · ${skillInfo} (hermes)`,
+        });
+      } else {
+        next.push({
+          id: "agents",
+          label: "AGENT REGISTRY",
+          status: agentsRes.status === "fulfilled" ? "ok" : "error",
+          detail:
+            agentsRes.status === "fulfilled"
+              ? `${agentsRes.value.agents.length} registered entries (${agentsRes.value.openjarvis_status})`
+              : agentsRes.reason instanceof Error
+                ? agentsRes.reason.message
+                : "Failed to query agents",
+        });
+      }
+
+      if (mcpRes.status === "fulfilled") {
+        const mcp = mcpRes.value;
+        const ownerIsHermes = mcp.active_runtime === "hermes";
+        const mcpState = ownerIsHermes
+          ? (mcp.hermes_status ?? "offline")
+          : mcp.openjarvis_status;
+        const owner = ownerIsHermes ? "Hermes" : "OpenJarvis";
+        const sCount = mcp.config.servers.length;
+        const tCount = mcp.tools.length;
+        next.push({
+          id: "mcp",
+          label: "MCP SERVICES",
+          status: mcpState === "ok" ? "ok" : mcpState === "disabled" ? "disabled" : "error",
+          detail: `${sCount} ${sCount === 1 ? "server" : "servers"} · ${tCount} ${tCount === 1 ? "tool" : "tools"} (via ${owner})`,
+        });
+      } else {
+        next.push({
+          id: "mcp",
+          label: "MCP SERVICES",
+          status: "error",
+          detail: mcpRes.reason instanceof Error ? mcpRes.reason.message : "Failed to query MCP",
+        });
+      }
+
+      if (h.flags.voice_daemon_enabled) {
+        next.push({
+          id: "voice",
+          label: "VOICE INTERFACE",
+          status: voiceDaemon?.status === "ok" ? "ok" : "error",
+          detail: voiceDaemon?.detail ?? "Desktop daemon enabled",
+        });
+      } else if (voiceRes.status === "fulfilled" && voiceRes.value.voice_enabled) {
+        const v = voiceRes.value;
+        const tts = v.tts_configured ? v.tts_provider : "off";
+        const stt = v.stt_configured ? v.stt_provider : "off";
+        next.push({
+          id: "voice",
+          label: "VOICE INTERFACE",
+          status: "ok",
+          detail: `Push-to-talk ready · TTS: ${tts} · STT: ${stt}`,
+        });
+      } else {
+        next.push({
+          id: "voice",
+          label: "VOICE INTERFACE",
+          status: "disabled",
+          detail: "Voice disabled; desktop daemon off by default",
+        });
+      }
     } else {
       const msg =
         healthRes.reason instanceof Error ? healthRes.reason.message : "DevOS API unreachable";
       next.push(
         { id: "devos", label: "DEVOS CORE", status: "error", detail: msg },
-        { id: "openjarvis", label: "OPENJARVIS CONNECTION", status: "disabled", detail: "Skipped (API offline)" },
+        { id: "runtime", label: "HERMES RUNTIME", status: "disabled", detail: "Skipped (API offline)" },
         { id: "ollama", label: "INFERENCE RUNTIME", status: "disabled", detail: "Skipped (API offline)" },
         { id: "agents", label: "AGENT REGISTRY", status: "disabled", detail: "Skipped (API offline)" },
         { id: "mcp", label: "MCP SERVICES", status: "disabled", detail: "Skipped (API offline)" },

@@ -17,7 +17,7 @@ export default async function MCPPage() {
   return (
     <Shell
       title="MCP Control Center"
-      description="Centralized MCP server configuration (owned by OpenJarvis) and DevOS tool permission gates."
+      description="Centralized MCP server configuration (owned by the active agent runtime) and DevOS tool permission gates."
     >
       <MCPCenter control={control} error={error} />
     </Shell>
