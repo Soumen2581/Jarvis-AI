@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api";
 import { useReducedMotion } from "@/lib/use-jarvis-stream";
+import { JarvisLogo } from "@/components/jarvis-logo";
 import { JarvisOrb } from "@/components/jarvis-orb";
 import { Button } from "@/components/ui/button";
 
@@ -188,8 +189,9 @@ export function JarvisBootSequence() {
     >
       <div className="jarvis-grid pointer-events-none absolute inset-0 opacity-70" aria-hidden />
       <div className="relative flex w-full max-w-xl flex-col items-center rounded-2xl border border-[#53DFFF]/22 bg-[#090E17]/92 p-7 shadow-[0_0_80px_rgba(37,137,255,0.16)] sm:p-9">
-        <p className="font-mono text-[11px] uppercase tracking-[0.28em] text-[#53DFFF]">
-          J.A.R.V.I.S. SYSTEM INITIALIZATION
+        <JarvisLogo variant="horizontal" size={30} priority className="mb-2" />
+        <p className="font-mono text-[10px] uppercase tracking-[0.28em] text-[#53DFFF]/85">
+          SYSTEM INITIALIZATION
         </p>
 
         <div className="my-5">

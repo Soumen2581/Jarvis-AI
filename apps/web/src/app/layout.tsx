@@ -23,7 +23,19 @@ const ibmMono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: "J.A.R.V.I.S. · DevOS",
-  description: "Local-first personal AI operating system powered by DevOS, OpenJarvis, and Ollama",
+  description: "Local-first personal intelligence system powered by DevOS, Hermes Agent, and Ollama",
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icon.png", type: "image/png", sizes: "512x512" },
+    ],
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: {
+    title: "J.A.R.V.I.S. · Personal Intelligence System",
+    description: "Local-first personal intelligence system powered by DevOS, Hermes Agent, and Ollama",
+    images: [{ url: "/brand/jarvis-lockup.png", width: 399, height: 358, alt: "J.A.R.V.I.S. Logo" }],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

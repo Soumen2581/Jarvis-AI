@@ -18,6 +18,7 @@ import {
   Workflow,
 } from "lucide-react";
 import type { JarvisModelCatalog, JarvisRuntimeHealth } from "@/lib/api";
+import { JarvisLogo } from "@/components/jarvis-logo";
 import { useReducedMotion } from "@/lib/use-jarvis-stream";
 import { AmbientAurora } from "@/components/ambient-aurora";
 import { JarvisOrb } from "@/components/jarvis-orb";
@@ -96,7 +97,7 @@ function HolographicEmblem({ reduced }: { reduced: boolean }) {
           strokeDasharray="12 10"
         />
       </svg>
-      <div className="h-10 w-10 rounded-full border border-[#53DFFF]/60 bg-gradient-to-br from-[#53DFFF]/40 via-[#2589FF]/30 to-[#9275FF]/35 shadow-[0_0_28px_rgba(83,223,255,0.35)]" />
+      <JarvisLogo variant="symbol" size={58} className="relative z-10" />
     </div>
   );
 }
@@ -180,14 +181,9 @@ export function JarvisLanding({
       >
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="devos-brand-mark" aria-hidden>
-              J
-            </div>
-            <span className="font-display text-base tracking-[0.06em] text-[#EAF6FF]">
-              J.A.R.V.I.S.
-            </span>
+            <JarvisLogo variant="horizontal" size={32} priority />
             <span
-              className={`ml-1 h-2 w-2 rounded-full ${
+              className={`ml-0.5 h-2 w-2 rounded-full ${
                 apiOnline ? "bg-[#53DFFF] shadow-[0_0_8px_#53DFFF]" : "bg-[#8295A8]/60"
               }`}
               title={apiOnline ? "DevOS API reachable" : "DevOS API offline"}
@@ -742,7 +738,7 @@ export function JarvisLanding({
 
         {/* Section H — Final CTA */}
         <section className="mx-auto flex max-w-4xl flex-col items-center px-5 py-24 text-center sm:px-8">
-          <HolographicEmblem reduced={reduced} />
+          <JarvisLogo variant="lockup" size={148} />
           <h2 className="mt-7 font-display text-3xl text-[#EAF6FF] sm:text-5xl">
             THE FUTURE IS PERSONAL.
           </h2>
@@ -767,10 +763,10 @@ export function JarvisLanding({
       {/* Section I — Footer */}
       <footer className="relative z-10 border-t border-[#8295A8]/14 bg-[#05070B]/90">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-5 py-8 text-xs text-[#8295A8] sm:flex-row sm:px-8">
-          <div className="flex items-center gap-2.5">
-            <span className="font-display text-sm text-[#EAF6FF]">J.A.R.V.I.S.</span>
+          <div className="flex items-center gap-3">
+            <JarvisLogo variant="wordmark" size={20} className="opacity-90" />
             <span>·</span>
-            <span className="font-mono text-[11px]">DevOS Control Plane v0.1</span>
+            <span className="font-mono text-[11px]">DevOS Control Plane</span>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <a href="#architecture" className="hover:text-[#EAF6FF]">

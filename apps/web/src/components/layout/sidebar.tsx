@@ -20,6 +20,7 @@ import {
   TestTube2,
   Workflow,
 } from "lucide-react";
+import { JarvisLogo } from "@/components/jarvis-logo";
 import { cn } from "@/lib/utils";
 
 const command = [
@@ -96,18 +97,8 @@ export function Sidebar() {
   return (
     <aside className="sticky top-0 z-10 hidden h-screen w-58 shrink-0 flex-col border-r border-[#8295A8]/14 bg-[#05070B]/88 text-[#EAF6FF] backdrop-blur-xl lg:flex">
       <div className="border-b border-[#8295A8]/12 px-4 py-4">
-        <Link href="/" className="flex items-center gap-3" title="JARVIS Overview">
-          <div className="devos-brand-mark" aria-hidden>
-            J
-          </div>
-          <div>
-            <div className="font-display text-lg leading-none tracking-tight text-[#EAF6FF]">
-              DevOS <span className="text-[#53DFFF]">JARVIS</span>
-            </div>
-            <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[#8295A8]">
-              Personal AI OS
-            </p>
-          </div>
+        <Link href="/" className="flex items-center" title="J.A.R.V.I.S. Overview">
+          <JarvisLogo variant="horizontal" size={34} priority />
         </Link>
       </div>
 
