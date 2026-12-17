@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
@@ -11,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.core.auth import AuthPrincipal, get_current_principal, require_operator
 from app.core.config import Settings, get_settings
+from app.core.rate_limit import enforce_jarvis_rate_limit
 from app.integrations.openjarvis import OpenJarvisClient, OpenJarvisError
 from app.schemas.jarvis_platform import (
     AssistantOrbState,
@@ -28,8 +33,9 @@ from app.services.tool_policy import (
 
 router = APIRouter(prefix="/jarvis", tags=["jarvis-agents-mcp"])
 
-# Metadata for the 7 custom DevOS agents in packages/devos-agents.
-CUSTOM_AGENT_BLUEPRINTS: list[dict[str, Any]] = [
+# Fallback blueprints used only when packages/devos-agents/src/devos_agents/manifest.json
+# is absent (e.g. minimal container image without the workspace monorepo mounted).
+_FALLBACK_AGENT_BLUEPRINTS: list[dict[str, Any]] = [
     {
         "id": "assistant_agent",
         "name": "Assistant Agent",
@@ -87,6 +93,28 @@ CUSTOM_AGENT_BLUEPRINTS: list[dict[str, Any]] = [
         "tools": ["devos_health", "devos_memory_search"],
     },
 ]
+
+
+def _load_agent_blueprints() -> list[dict[str, Any]]:
+    manifest_path = (
+        Path(__file__).resolve().parents[4]
+        / "packages"
+        / "devos-agents"
+        / "src"
+        / "devos_agents"
+        / "manifest.json"
+    )
+    if manifest_path.is_file():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                return [entry for entry in loaded if isinstance(entry, dict)]
+        except (OSError, json.JSONDecodeError):
+            pass
+    return list(_FALLBACK_AGENT_BLUEPRINTS)
+
+
+CUSTOM_AGENT_BLUEPRINTS: list[dict[str, Any]] = _load_agent_blueprints()
 
 
 class AgentsCatalogResponse(BaseModel):
@@ -178,6 +206,7 @@ async def message_jarvis_agent(
     principal: AuthPrincipal = Depends(require_operator),
     settings: Settings = Depends(get_settings),
     client: OpenJarvisClient = Depends(get_openjarvis_client),
+    _rate: None = Depends(enforce_jarvis_rate_limit),
 ) -> dict[str, Any]:
     if payload.requested_tools:
         allowed, reason = enforce_requested_tools(
@@ -193,14 +222,37 @@ async def message_jarvis_agent(
             detail="OpenJarvis is disabled. Set OPENJARVIS_ENABLED=true to execute agents.",
         )
     hub = get_event_hub()
+    session_key = str(payload.metadata.get("session_id") or f"agent:{agent_id}:{uuid.uuid4().hex[:8]}")
+    cancel_ev = hub.register_cancel_token(session_key)
     hub.set_orb_state(AssistantOrbState.REASONING, detail=f"Running {agent_id}")
-    hub.publish("agent.started", {"agent_id": agent_id})
-    try:
-        result = await client.send_agent_message(
+    hub.publish("agent.started", {"agent_id": agent_id, "session_id": session_key})
+    send_task = asyncio.create_task(
+        client.send_agent_message(
             agent_id,
             message=payload.message,
             metadata=payload.metadata,
         )
+    )
+    cancel_task = asyncio.create_task(cancel_ev.wait())
+    try:
+        done, pending = await asyncio.wait(
+            {send_task, cancel_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for p in pending:
+            p.cancel()
+        if cancel_task in done and not send_task.done():
+            try:
+                await send_task
+            except asyncio.CancelledError:
+                pass
+            hub.publish("agent.cancelled", {"agent_id": agent_id, "session_id": session_key})
+            hub.set_orb_state(AssistantOrbState.INTERRUPTED)
+            raise HTTPException(
+                status_code=499,
+                detail="Agent invocation interrupted.",
+            )
+        result = send_task.result()
         hub.publish("agent.completed", {"agent_id": agent_id, "status": "ok"})
         hub.set_orb_state(AssistantOrbState.IDLE)
         return result
@@ -211,6 +263,12 @@ async def message_jarvis_agent(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Agent invocation failed: {exc}",
         ) from exc
+    finally:
+        if not send_task.done():
+            send_task.cancel()
+        if not cancel_task.done():
+            cancel_task.cancel()
+        hub.clear_cancel_token(session_key)
 
 
 @router.get("/mcp", response_model=MCPControlResponse)

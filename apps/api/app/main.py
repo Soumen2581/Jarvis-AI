@@ -12,6 +12,9 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings, validate_security_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.redis import close_redis
+from app.integrations.openjarvis import close_shared_http_clients
+from app.services.openjarvis_ws_relay import OpenJarvisWSRelay
+from app.services.system_health import prime_telemetry
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -20,9 +23,21 @@ logger = get_logger("devos.api")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    validate_security_settings(get_settings())
-    logger.info("devos_api_starting", version=__version__, env=settings.env)
+    cfg = get_settings()
+    validate_security_settings(cfg)
+    prime_telemetry()
+    ws_relay: OpenJarvisWSRelay | None = None
+    if cfg.openjarvis_configured and cfg.env.strip().lower() != "test":
+        ws_relay = OpenJarvisWSRelay(
+            base_url=cfg.openjarvis_base_url,
+            api_key=cfg.openjarvis_api_key or "",
+        )
+        ws_relay.start()
+    logger.info("devos_api_starting", version=__version__, env=cfg.env)
     yield
+    if ws_relay is not None:
+        await ws_relay.stop()
+    await close_shared_http_clients()
     await close_redis()
     logger.info("devos_api_stopped")
 

@@ -68,6 +68,8 @@ class VoiceEvent(BaseModel):
     language: str | None = None
     audio_level: float | None = Field(default=None, ge=0.0, le=1.0)
     error: str | None = None
+    client_request_id: str | None = Field(default=None, max_length=128)
+    dispatch: bool = True
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     metadata: dict[str, Any] = Field(default_factory=dict)
 

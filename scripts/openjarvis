@@ -33,6 +33,19 @@ export OPENJARVIS_HOME="${OPENJARVIS_HOME:-$REPO_ROOT/config/openjarvis}"
 
 if [[ "${1:-}" == "serve" ]]; then
   shift
+  # Auto-register DevOS custom agents when packages/devos-agents is installed in this venv (C8 / P2-2).
+  if "$VENV_DIR/bin/python" -c "import devos_agents" >/dev/null 2>&1; then
+    exec "$VENV_DIR/bin/python" -c '
+import sys
+from devos_agents.registry import register_all_agents
+from openjarvis.cli import main
+register_all_agents()
+sys.exit(main())
+' serve \
+      --host "${OPENJARVIS_HOST:-127.0.0.1}" \
+      --port "${OPENJARVIS_PORT:-8000}" \
+      --engine ollama "$@"
+  fi
   exec "$JARVIS_BIN" serve \
     --host "${OPENJARVIS_HOST:-127.0.0.1}" \
     --port "${OPENJARVIS_PORT:-8000}" \

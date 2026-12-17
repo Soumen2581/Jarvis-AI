@@ -7,6 +7,7 @@ on ties to avoid unnecessary model switching on 16 GB unified memory hosts.
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -238,14 +239,36 @@ def sync_local_models_to_registry(
     return count
 
 
+# Short TTL cache for model discovery (P1-2 / C4).
+_DEFAULT_DISCOVERY_TTL_SECONDS = 20.0
+_catalog_cache: dict[tuple[bool, str, str], tuple[float, ModelCatalogResponse]] = {}
+
+
+def clear_model_catalog_cache() -> None:
+    _catalog_cache.clear()
+
+
 async def discover_models(
     *,
     settings: Settings | None = None,
     openjarvis_client: OpenJarvisClient | None = None,
     ollama_client: OllamaHealthClient | None = None,
     registry: ModelRegistry | None = None,
+    cache_ttl_seconds: float = _DEFAULT_DISCOVERY_TTL_SECONDS,
+    force_refresh: bool = False,
+    use_cache: bool | None = None,
 ) -> ModelCatalogResponse:
     cfg = settings or get_settings()
+    custom_clients = openjarvis_client is not None or ollama_client is not None
+    caching_enabled = (not custom_clients) if use_cache is None else use_cache
+    cache_key = (cfg.openjarvis_enabled, cfg.openjarvis_base_url, cfg.normalized_ollama_host)
+    if caching_enabled and not force_refresh and cache_ttl_seconds > 0:
+        cached = _catalog_cache.get(cache_key)
+        if cached is not None and (time.monotonic() - cached[0]) <= cache_ttl_seconds:
+            snap = cached[1].model_copy(deep=True)
+            if registry is not None:
+                sync_local_models_to_registry(snap.models, registry)
+            return snap
     merged: dict[str, DiscoveredModel] = {}
     notes: list[str] = []
 
@@ -318,7 +341,7 @@ async def discover_models(
         )
         for t in RoutingTier
     }
-    return ModelCatalogResponse(
+    result = ModelCatalogResponse(
         openjarvis_status=oj_status,
         ollama_status=ollama_status,
         active_model=active_model,
@@ -328,3 +351,6 @@ async def discover_models(
         resolved_tiers=resolved,
         detail="; ".join(notes) if notes else None,
     )
+    if caching_enabled and cache_ttl_seconds > 0:
+        _catalog_cache[cache_key] = (time.monotonic(), result.model_copy(deep=True))
+    return result

@@ -14,6 +14,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -41,6 +42,29 @@ class OpenJarvisUnavailableError(OpenJarvisError):
 
 class OpenJarvisAuthError(OpenJarvisError):
     """Raised when OpenJarvis rejects authentication (401/403)."""
+
+
+# Shared pooled httpx clients initialized/closed by FastAPI lifespan (P1-4).
+_shared_clients: dict[str, httpx.AsyncClient] = {}
+
+
+async def close_shared_http_clients() -> None:
+    """Close and clear all shared pooled httpx.AsyncClient instances."""
+    for client in list(_shared_clients.values()):
+        await client.aclose()
+    _shared_clients.clear()
+
+
+def _get_or_create_shared_client(base_url: str, *, timeout: float) -> httpx.AsyncClient:
+    key = base_url.rstrip("/")
+    client = _shared_clients.get(key)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            base_url=key,
+            timeout=httpx.Timeout(timeout),
+        )
+        _shared_clients[key] = client
+    return client
 
 
 class OpenJarvisClient:
@@ -82,12 +106,18 @@ class OpenJarvisClient:
             headers["Accept"] = "text/event-stream"
         return headers
 
-    def _make_client(self, *, timeout: float | None = None) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            base_url=self.base_url,
-            timeout=httpx.Timeout(timeout if timeout is not None else self.timeout_seconds),
-            transport=self._transport,
-        )
+    @asynccontextmanager
+    async def _borrow_client(self, *, timeout: float | None = None) -> AsyncIterator[httpx.AsyncClient]:
+        eff_timeout = timeout if timeout is not None else self.timeout_seconds
+        if self._transport is not None:
+            async with httpx.AsyncClient(
+                base_url=self.base_url,
+                timeout=httpx.Timeout(eff_timeout),
+                transport=self._transport,
+            ) as ephemeral:
+                yield ephemeral
+            return
+        yield _get_or_create_shared_client(self.base_url, timeout=self.timeout_seconds)
 
     async def _request_json(
         self,
@@ -98,14 +128,16 @@ class OpenJarvisClient:
         params: dict[str, Any] | None = None,
         timeout: float | None = None,
     ) -> Any:
+        req_timeout = httpx.Timeout(timeout if timeout is not None else self.timeout_seconds)
         try:
-            async with self._make_client(timeout=timeout) as client:
+            async with self._borrow_client(timeout=timeout) as client:
                 response = await client.request(
                     method,
                     path,
                     headers=self._headers(),
                     json=json_body,
                     params=params,
+                    timeout=req_timeout,
                 )
         except httpx.TimeoutException as exc:
             raise OpenJarvisUnavailableError(
@@ -207,6 +239,7 @@ class OpenJarvisClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
         if tools is not None:
             payload["tools"] = tools
@@ -214,11 +247,12 @@ class OpenJarvisClient:
             payload.update(extra)
 
         try:
-            async with self._make_client() as client, client.stream(
+            async with self._borrow_client() as client, client.stream(
                 "POST",
                 "/v1/chat/completions",
                 headers=self._headers(accept_sse=True),
                 json=payload,
+                timeout=httpx.Timeout(self.timeout_seconds),
             ) as response:
                 if response.status_code in (401, 403):
                     raise OpenJarvisAuthError(
@@ -370,13 +404,21 @@ class OllamaHealthClient:
         cfg = settings or get_settings()
         return cls(host=cfg.normalized_ollama_host, transport=transport)
 
+    @asynccontextmanager
+    async def _borrow_client(self) -> AsyncIterator[httpx.AsyncClient]:
+        if self._transport is not None:
+            async with httpx.AsyncClient(
+                base_url=self.host,
+                timeout=httpx.Timeout(self.timeout_seconds),
+                transport=self._transport,
+            ) as ephemeral:
+                yield ephemeral
+            return
+        yield _get_or_create_shared_client(self.host, timeout=self.timeout_seconds)
+
     async def _get(self, path: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(
-            base_url=self.host,
-            timeout=httpx.Timeout(self.timeout_seconds),
-            transport=self._transport,
-        ) as client:
-            response = await client.get(path)
+        async with self._borrow_client() as client:
+            response = await client.get(path, timeout=httpx.Timeout(self.timeout_seconds))
             response.raise_for_status()
             payload = response.json()
             return payload if isinstance(payload, dict) else {}
@@ -413,12 +455,12 @@ class OllamaHealthClient:
     async def get_model_context_window(self, name: str) -> int | None:
         """Read-only metadata probe (POST /api/show) returning model context length if exposed."""
         try:
-            async with httpx.AsyncClient(
-                base_url=self.host,
-                timeout=httpx.Timeout(self.timeout_seconds),
-                transport=self._transport,
-            ) as client:
-                response = await client.post("/api/show", json={"name": name})
+            async with self._borrow_client() as client:
+                response = await client.post(
+                    "/api/show",
+                    json={"name": name},
+                    timeout=httpx.Timeout(self.timeout_seconds),
+                )
                 if response.status_code >= 400:
                     return None
                 payload = response.json()

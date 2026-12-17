@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app.ai.router import ModelRouter, get_model_router
@@ -43,10 +43,11 @@ class ClassifyResponse(BaseModel):
 
 @router.get("", response_model=ModelCatalogResponse)
 async def list_jarvis_models(
+    refresh: bool = Query(default=False),
     _principal: AuthPrincipal = Depends(get_current_principal),
     model_router: ModelRouter = Depends(get_model_router),
 ) -> ModelCatalogResponse:
-    return await discover_models(registry=model_router.registry)
+    return await discover_models(registry=model_router.registry, force_refresh=refresh)
 
 
 @router.get("/routing", response_model=TierRoutingConfig)
@@ -68,6 +69,7 @@ async def write_tier_routing(
 async def classify_prompt(
     payload: ClassifyRequest,
     _principal: AuthPrincipal = Depends(get_current_principal),
+    model_router: ModelRouter = Depends(get_model_router),
 ) -> ClassifyResponse:
     decision = classify_complexity(
         payload.prompt,
@@ -79,7 +81,12 @@ async def classify_prompt(
         task_class=payload.task_class,
         preferred_tier=payload.preferred_tier,
     )
-    resolved = resolve_tier_model(decision.tier, [])
+    catalog = await discover_models(registry=model_router.registry)
+    resolved = resolve_tier_model(
+        decision.tier,
+        catalog.models,
+        active_model=catalog.active_model,
+    )
     return ClassifyResponse(
         tier=decision.tier,
         registry_tier=decision.registry_tier,

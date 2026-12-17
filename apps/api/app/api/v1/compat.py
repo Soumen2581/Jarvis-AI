@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.router import ModelRouter, get_model_router
 from app.core.auth import AuthPrincipal, get_current_principal
 from app.core.logging import get_logger
+from app.core.rate_limit import enforce_jarvis_rate_limit
 from app.db.session import get_db
 from app.schemas.jarvis_platform import RoutingTier
 from app.services.assistant import (
@@ -35,7 +36,8 @@ from app.services.assistant import (
     get_assistant_service,
 )
 from app.services.complexity import classify_complexity
-from app.services.model_routing import discover_models, resolve_tier_model
+from app.services.model_routing import DiscoveredModel, discover_models, resolve_tier_model
+from app.services.realtime_hub import get_event_hub
 
 router = APIRouter(prefix="/compat/v1", tags=["openai-compat"])
 logger = get_logger("devos.compat")
@@ -99,13 +101,21 @@ def _select_provider_and_model(
     router_impl: ModelRouter,
     requested_model: str,
     tier: RoutingTier,
+    *,
+    models: list[DiscoveredModel] | None = None,
+    active_model: str | None = None,
 ) -> tuple[str | None, str | None]:
     settings = router_impl.settings
     if settings.openjarvis_configured:
         chosen = requested_model.strip()
         if chosen in ("", "devos-assistant", "auto"):
             chosen = (
-                resolve_tier_model(tier, [], settings=settings)
+                resolve_tier_model(
+                    tier,
+                    list(models or []),
+                    settings=settings,
+                    active_model=active_model,
+                )
                 or settings.openjarvis_default_model.strip()
             )
         return "openjarvis", (chosen or None)
@@ -147,6 +157,7 @@ async def compat_chat_completions(
     principal: AuthPrincipal = Depends(get_current_principal),
     model_router: ModelRouter = Depends(get_model_router),
     assistant_service: AssistantService = Depends(get_compat_assistant_service),
+    _rate: None = Depends(enforce_jarvis_rate_limit),
     x_conversation_id: UUID | None = Header(default=None, alias="X-DevOS-Conversation-Id"),
     x_client_request_id: str | None = Header(default=None, alias="X-Client-Request-Id"),
 ) -> Any:
@@ -186,8 +197,24 @@ async def compat_chat_completions(
         tool_count=0,
         is_voice=True,
     )
+    discovered_models: list[DiscoveredModel] = []
+    active_model: str | None = None
+    if model_router.settings.openjarvis_configured:
+        try:
+            catalog = await discover_models(
+                settings=model_router.settings,
+                registry=model_router.registry,
+            )
+            discovered_models = catalog.models
+            active_model = catalog.active_model
+        except Exception:  # noqa: BLE001
+            discovered_models = []
     _provider_name, chosen_model = _select_provider_and_model(
-        model_router, payload.model, decision.tier
+        model_router,
+        payload.model,
+        decision.tier,
+        models=discovered_models,
+        active_model=active_model,
     )
     completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
     created = int(time.time())
@@ -208,6 +235,9 @@ async def compat_chat_completions(
         raise HTTPException(status_code=code, detail=str(exc)) from exc
 
     if payload.stream:
+        hub = get_event_hub()
+        cancel_key = x_client_request_id or str(conversation_id)
+        cancel_ev = hub.register_cancel_token(cancel_key)
 
         async def event_stream() -> AsyncIterator[str]:
             try:
@@ -221,7 +251,7 @@ async def compat_chat_completions(
                     confirm_execution=False,
                     channel="voice",
                 ):
-                    if await request.is_disconnected():
+                    if cancel_ev.is_set() or await request.is_disconnected():
                         return
                     ev_name = item.get("event")
                     ev_data = item.get("data") or {}
@@ -259,6 +289,8 @@ async def compat_chat_completions(
                 logger.exception("compat_stream_failed", completion_id=completion_id)
                 err = {"error": {"message": _SAFE_UPSTREAM_ERROR, "type": "server_error"}}
                 yield f"data: {json.dumps(err)}\n\n"
+            finally:
+                hub.clear_cancel_token(cancel_key)
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 

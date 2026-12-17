@@ -6,6 +6,7 @@ as None and unreachable services are explicitly marked offline/degraded.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import platform
 import shutil
@@ -44,6 +45,15 @@ def get_feature_flags(settings: Settings | None = None) -> FeatureFlagsResponse:
         autonomous_execution_enabled=cfg.autonomous_execution_enabled,
         proactive_enabled=cfg.proactive_enabled,
     )
+
+
+def prime_telemetry() -> None:
+    """Prime psutil's non-blocking CPU counter once at startup so first call isn't 0.0%."""
+    try:
+        import psutil  # type: ignore[import-untyped]
+    except ImportError:
+        return
+    psutil.cpu_percent(interval=None)
 
 
 def collect_system_telemetry() -> SystemTelemetry:
@@ -268,14 +278,20 @@ async def collect_runtime_health(
         ServiceStatus(name="devos_api", status="ok", endpoint=f"http://{cfg.api_host}:{cfg.api_port}")
     ]
     if check_core_stores:
-        services.append(await _probe_database())
-        services.append(await _probe_redis())
+        db_status, redis_status, oj_status, (ollama_status, active_model) = await asyncio.gather(
+            _probe_database(),
+            _probe_redis(),
+            _probe_openjarvis(cfg, openjarvis_client),
+            _probe_ollama(cfg, ollama_client),
+        )
+        services.extend([db_status, redis_status, oj_status, ollama_status])
+    else:
+        oj_status, (ollama_status, active_model) = await asyncio.gather(
+            _probe_openjarvis(cfg, openjarvis_client),
+            _probe_ollama(cfg, ollama_client),
+        )
+        services.extend([oj_status, ollama_status])
 
-    oj_status = await _probe_openjarvis(cfg, openjarvis_client)
-    services.append(oj_status)
-
-    ollama_status, active_model = await _probe_ollama(cfg, ollama_client)
-    services.append(ollama_status)
     services.append(_voice_status(cfg))
 
     core_bad = any(

@@ -215,12 +215,14 @@ class ModelRouter:
         task_id: UUID | None = None,
         client_request_id: str | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         enforce_budget: bool | None = None,
     ) -> LLMResponse:
         tc = task_class or TaskClass.CHAT
+        tier_alias = {"fast": "economy", "reasoning": "strong"}.get(tier or "", tier)
         choice = self.select_for_task(
             tc,
-            tier=tier,
+            tier=tier_alias,
             preferred_provider=provider,
             preferred_model=model,
         )
@@ -275,7 +277,16 @@ class ModelRouter:
             )
 
         try:
-            response = await self.get_provider(provider).complete(messages, model=model)
+            import inspect
+
+            provider_impl = self.get_provider(provider)
+            call_kwargs: dict[str, Any] = {"model": model}
+            sig = inspect.signature(provider_impl.complete)
+            if temperature is not None and "temperature" in sig.parameters:
+                call_kwargs["temperature"] = temperature
+            if max_output_tokens is not None and "max_output_tokens" in sig.parameters:
+                call_kwargs["max_output_tokens"] = max_output_tokens
+            response = await provider_impl.complete(messages, **call_kwargs)
         except Exception as exc:
             if reservation is not None and db is not None:
                 await commit_reservation(
@@ -358,6 +369,8 @@ class ModelRouter:
         task_id: UUID | None = None,
         client_request_id: str | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
+        cancel_event: asyncio.Event | None = None,
         enforce_budget: bool | None = None,
     ) -> AsyncIterator[str]:
         """Budget-aware streaming completion with clean cancellation reconciliation."""
@@ -417,16 +430,28 @@ class ModelRouter:
                 settings=self.settings,
             )
 
+        import inspect
+
         provider_impl = self.get_provider(chosen_provider)
         emitted_chars = 0
         failed_reason: str | None = None
         try:
             stream_fn = getattr(provider_impl, "complete_stream", None)
             if callable(stream_fn):
-                async for delta in stream_fn(messages, model=chosen_model):
+                s_kwargs: dict[str, Any] = {"model": chosen_model}
+                sig = inspect.signature(stream_fn)
+                if temperature is not None and "temperature" in sig.parameters:
+                    s_kwargs["temperature"] = temperature
+                if max_output_tokens is not None and "max_output_tokens" in sig.parameters:
+                    s_kwargs["max_output_tokens"] = max_output_tokens
+                async for delta in stream_fn(messages, **s_kwargs):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise asyncio.CancelledError("Cancelled via cancel_event")
                     emitted_chars += len(delta)
                     yield delta
             else:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise asyncio.CancelledError("Cancelled via cancel_event")
                 resp = await provider_impl.complete(messages, model=chosen_model)
                 if resp.content:
                     emitted_chars += len(resp.content)
@@ -439,35 +464,48 @@ class ModelRouter:
             raise
         finally:
             if reservation is not None and db is not None:
-                tokens_out_est = max(0, emitted_chars // 4)
-                if failed_reason is not None and emitted_chars == 0:
-                    await commit_reservation(
-                        db,
-                        reservation,
-                        actual_usd=Decimal("0"),
-                        tokens_in=0,
-                        tokens_out=0,
-                        task_id=task_id,
-                        failure=True,
-                        failure_reason=failed_reason,
-                    )
+                stream_usage = getattr(provider_impl, "last_stream_usage", None)
+                if stream_usage is not None and (stream_usage.tokens_in or stream_usage.tokens_out):
+                    actual_in = int(stream_usage.tokens_in)
+                    actual_out = int(stream_usage.tokens_out)
                 else:
-                    actual, _ = actual_cost_usd(
-                        spec,
-                        tokens_in=tokens_in_est,
-                        tokens_out=tokens_out_est,
-                        settings=self.settings,
-                    )
-                    await commit_reservation(
-                        db,
-                        reservation,
-                        actual_usd=actual,
-                        tokens_in=tokens_in_est,
-                        tokens_out=tokens_out_est,
-                        task_id=task_id,
-                        failure=failed_reason is not None,
-                        failure_reason=failed_reason,
-                    )
+                    actual_in = tokens_in_est
+                    actual_out = max(0, emitted_chars // 4)
+                try:
+                    if failed_reason is not None and emitted_chars == 0:
+                        await asyncio.shield(
+                            commit_reservation(
+                                db,
+                                reservation,
+                                actual_usd=Decimal("0"),
+                                tokens_in=0,
+                                tokens_out=0,
+                                task_id=task_id,
+                                failure=True,
+                                failure_reason=failed_reason,
+                            )
+                        )
+                    else:
+                        actual, _ = actual_cost_usd(
+                            spec,
+                            tokens_in=actual_in,
+                            tokens_out=actual_out,
+                            settings=self.settings,
+                        )
+                        await asyncio.shield(
+                            commit_reservation(
+                                db,
+                                reservation,
+                                actual_usd=actual,
+                                tokens_in=actual_in,
+                                tokens_out=actual_out,
+                                task_id=task_id,
+                                failure=failed_reason is not None,
+                                failure_reason=failed_reason,
+                            )
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 def get_model_router() -> ModelRouter:

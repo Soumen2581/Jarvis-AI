@@ -1,0 +1,58 @@
+[
+  {
+    "id": "assistant_agent",
+    "name": "Assistant Agent",
+    "agent_type": "custom",
+    "preferred_tier": "standard",
+    "description": "Primary conversational interface for ordinary user requests.",
+    "tools": ["devos_health", "devos_memory_search"]
+  },
+  {
+    "id": "reasoning_agent",
+    "name": "Reasoning Agent",
+    "agent_type": "custom",
+    "preferred_tier": "reasoning",
+    "description": "Complex reasoning, multi-step problem solving, and planning.",
+    "tools": []
+  },
+  {
+    "id": "research_agent",
+    "name": "Research Agent",
+    "agent_type": "custom",
+    "preferred_tier": "standard",
+    "description": "Information gathering, source analysis, and research summaries.",
+    "tools": ["web_fetch", "web_search", "repo_search", "devos_memory_search"]
+  },
+  {
+    "id": "coding_agent",
+    "name": "Coding Agent",
+    "agent_type": "custom",
+    "preferred_tier": "reasoning",
+    "description": "Code analysis, repository understanding, and minimal patch proposals.",
+    "tools": ["fs_read", "repo_search", "git_diff", "pytest"]
+  },
+  {
+    "id": "system_agent",
+    "name": "System Agent",
+    "agent_type": "custom",
+    "preferred_tier": "fast",
+    "description": "System diagnostics, resource monitoring, and application health.",
+    "tools": ["devos_health", "devos_telemetry", "devos_models"]
+  },
+  {
+    "id": "memory_agent",
+    "name": "Memory Agent",
+    "agent_type": "custom",
+    "preferred_tier": "fast",
+    "description": "Memory retrieval, context enrichment, and gated memory proposals.",
+    "tools": ["devos_memory_search", "devos_memory_propose"]
+  },
+  {
+    "id": "orchestrator_agent",
+    "name": "Orchestrator Agent",
+    "agent_type": "custom",
+    "preferred_tier": "reasoning",
+    "description": "Delegates complex tasks to specialist agents and tracks execution.",
+    "tools": ["devos_health", "devos_memory_search"]
+  }
+]

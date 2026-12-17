@@ -7,6 +7,7 @@ Never creates a parallel conversation engine or executes MCP tools directly.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
@@ -18,6 +19,13 @@ from app.schemas.jarvis_platform import AssistantOrbState, VoiceEvent, VoiceEven
 from app.services.realtime_hub import JarvisEventHub, get_event_hub
 
 TranscriptDispatcher = Callable[[VoiceEvent], Awaitable[dict[str, Any]]]
+
+# Bounded recent client_request_id set for voice event deduplication (P1-5 / C5).
+_seen_request_ids: deque[str] = deque(maxlen=512)
+
+
+def reset_voice_dedup_cache() -> None:
+    _seen_request_ids.clear()
 
 _EVENT_TO_ORB: dict[VoiceEventType, AssistantOrbState] = {
     VoiceEventType.VOICE_LISTENING: AssistantOrbState.LISTENING,
@@ -63,6 +71,17 @@ async def handle_voice_event(
             reason="wake_word_disabled",
         )
 
+    if event.client_request_id:
+        if event.client_request_id in _seen_request_ids:
+            return VoiceEventAck(
+                accepted=True,
+                event=event.event,
+                orb_state=ev_hub.orb_state,
+                conversation_id=event.conversation_id,
+                reason="duplicate_ignored",
+            )
+        _seen_request_ids.append(event.client_request_id)
+
     ev_hub.publish(
         event.event.value,
         event.model_dump(mode="json", exclude_none=True),
@@ -95,16 +114,21 @@ async def handle_voice_event(
                 orb_state=AssistantOrbState.IDLE,
                 reason="empty_transcript_ignored",
             )
-        if dispatch_transcript is None:
+        if not event.dispatch or dispatch_transcript is None:
+            ev_hub.set_orb_state(AssistantOrbState.IDLE)
             return VoiceEventAck(
                 accepted=True,
                 event=event.event,
-                orb_state=target_state,
+                orb_state=AssistantOrbState.IDLE,
                 conversation_id=event.conversation_id,
-                reason="recorded_without_dispatch",
+                reason="telemetry_only" if not event.dispatch else "recorded_without_dispatch",
             )
         ev_hub.set_orb_state(AssistantOrbState.REASONING, detail="Processing voice turn")
-        result = await dispatch_transcript(event)
+        try:
+            result = await dispatch_transcript(event)
+        except Exception as exc:
+            ev_hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
+            raise
         reply = result.get("reply_text")
         conv_id = result.get("conversation_id") or event.conversation_id
         ev_hub.set_orb_state(AssistantOrbState.IDLE)

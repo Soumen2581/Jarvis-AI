@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import AuthPrincipal, require_operator
 from app.core.config import Settings, get_settings
+from app.core.rate_limit import enforce_jarvis_rate_limit
 from app.db.session import get_db
 from app.schemas.jarvis_platform import AssistantOrbState, VoiceEvent
 from app.services.realtime_hub import get_event_hub
@@ -52,6 +53,7 @@ async def ingest_voice_event(
     db: AsyncSession = Depends(get_db),
     principal: AuthPrincipal = Depends(require_operator),
     settings: Settings = Depends(get_settings),
+    _rate: None = Depends(enforce_jarvis_rate_limit),
 ) -> VoiceEventAck:
     if not settings.voice_daemon_enabled:
         raise HTTPException(
@@ -61,22 +63,40 @@ async def ingest_voice_event(
 
     async def _dispatch_to_assistant(ev: VoiceEvent) -> dict[str, Any]:
         # Route completed transcripts through the existing DevOS AssistantService
-        # so voice and text share the exact same conversation pipeline.
-        if ev.conversation_id is None:
-            return {"note": "no_conversation_id_supplied"}
+        # so voice and text share the exact same conversation pipeline (D14 / C5).
         from app.services.assistant import AssistantService
 
         svc = AssistantService(db)
+        conv_id = ev.conversation_id
+        if conv_id is None:
+            existing = await svc.list_conversations(
+                user_id=principal.user_id,
+                project_id=ev.project_id,
+                limit=10,
+                auth_source=principal.auth_source,
+            )
+            match = next((c for c in existing if getattr(c, "channel", None) == "voice"), None)
+            if match is not None:
+                conv_id = match.id
+            else:
+                created = await svc.create_conversation(
+                    user_id=principal.user_id,
+                    project_id=ev.project_id,
+                    title=f"Voice ({ev.session_id or 'desktop'})",
+                    channel="voice",
+                )
+                conv_id = created.id
         res = await svc.post_message(
-            ev.conversation_id,
+            conv_id,
             text=(ev.transcript or "").strip(),
             user_id=principal.user_id,
             auth_source=principal.auth_source,
+            client_request_id=ev.client_request_id,
             confirm_execution=False,
             channel="voice",
         )
         return {
-            "conversation_id": ev.conversation_id,
+            "conversation_id": conv_id,
             "reply_text": res.get("content"),
             "message_id": res.get("message_id"),
             "requires_approval": bool(res.get("requires_approval")),

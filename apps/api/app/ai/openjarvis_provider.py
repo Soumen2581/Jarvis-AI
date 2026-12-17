@@ -25,6 +25,7 @@ class OpenJarvisProvider(LLMProvider):
     ) -> None:
         self._settings = settings
         self._client = client
+        self.last_stream_usage: LLMUsage | None = None
 
     def is_configured(self) -> bool:
         return self._settings.openjarvis_configured
@@ -54,6 +55,7 @@ class OpenJarvisProvider(LLMProvider):
         *,
         model: str | None = None,
         temperature: float = 0.2,
+        max_output_tokens: int | None = None,
         response_format: dict[str, Any] | None = None,
     ) -> LLMResponse:
         client = self._ensure_client()
@@ -66,7 +68,7 @@ class OpenJarvisProvider(LLMProvider):
             model=selected_model,
             messages=[{"role": m.role, "content": m.content} for m in messages],
             temperature=temperature,
-            max_tokens=self._settings.ai_default_max_output_tokens,
+            max_tokens=max_output_tokens or self._settings.ai_default_max_output_tokens,
             extra=extra,
         )
         choices = data.get("choices") or []
@@ -94,16 +96,24 @@ class OpenJarvisProvider(LLMProvider):
         *,
         model: str | None = None,
         temperature: float = 0.2,
+        max_output_tokens: int | None = None,
     ) -> AsyncIterator[str]:
         """Yield incremental text deltas from OpenJarvis streaming completions."""
         client = self._ensure_client()
         selected_model = self._resolve_model(model)
+        self.last_stream_usage = None
         async for chunk in client.chat_completions_stream(
             model=selected_model,
             messages=[{"role": m.role, "content": m.content} for m in messages],
             temperature=temperature,
-            max_tokens=self._settings.ai_default_max_output_tokens,
+            max_tokens=max_output_tokens or self._settings.ai_default_max_output_tokens,
         ):
+            usage_raw = chunk.get("usage")
+            if isinstance(usage_raw, dict):
+                self.last_stream_usage = LLMUsage(
+                    tokens_in=int(usage_raw.get("prompt_tokens") or 0),
+                    tokens_out=int(usage_raw.get("completion_tokens") or 0),
+                )
             choices = chunk.get("choices") or []
             if choices and isinstance(choices[0], dict):
                 delta = choices[0].get("delta") or {}

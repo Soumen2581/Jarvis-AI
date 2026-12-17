@@ -19,6 +19,7 @@ dependencies = [
   "structlog>=24.4.0",
   "python-multipart>=0.0.17",
   "psutil>=5.9.0",
+  "websockets>=13.0",
 ]
 
 [project.optional-dependencies]

@@ -158,6 +158,11 @@ class Settings(BaseSettings):
     openjarvis_default_model: str = Field(default="", alias="OPENJARVIS_DEFAULT_MODEL")
 
     ollama_host: str = Field(default="http://127.0.0.1:11434", alias="OLLAMA_HOST")
+    ollama_max_loaded_models: int = Field(default=1, alias="OLLAMA_MAX_LOADED_MODELS")
+    ollama_num_parallel: int = Field(default=1, alias="OLLAMA_NUM_PARALLEL")
+    ollama_keep_alive: str = Field(default="10m", alias="OLLAMA_KEEP_ALIVE")
+    jarvis_rate_limit_per_minute: int = Field(default=60, alias="JARVIS_RATE_LIMIT_PER_MINUTE")
+    internal_tool_token: str | None = Field(default=None, alias="DEVOS_INTERNAL_TOOL_TOKEN")
 
     jarvis_tier_fast_model: str = Field(default="", alias="JARVIS_TIER_FAST_MODEL")
     jarvis_tier_standard_model: str = Field(default="", alias="JARVIS_TIER_STANDARD_MODEL")

@@ -230,32 +230,32 @@
 
 ### P1 — Core Runtime Contracts & Performance (Required for Reliable Local Inference)
 
-- [ ] **P1-1. Wire cancellation propagation end-to-end (C6)**
+- [x] **P1-1. Wire cancellation propagation end-to-end (C6)**
   - Call `register_cancel_token()` / `clear_cancel_token()` (and check Redis `devos:cancel:<id>`) in `compat.py`, `assistant.py` streaming, and `jarvis_agents.py` `message_jarvis_agent`.
   - Ensure `voice_bridge.py` resets orb state on `dispatch_transcript` exceptions (`try/finally` → `ERROR`/`IDLE`).
   - *Acceptance criteria:* Calling `POST /api/v1/voice/interrupt` during an in-flight mocked stream returns `cancelled_count >= 1`, cancels the upstream coroutine, releases the budget reservation, and never leaves the orb stuck in `REASONING`.
 
-- [ ] **P1-2. Wire TTL-cached dynamic model discovery & unify tier aliases (C4)**
+- [x] **P1-2. Wire TTL-cached dynamic model discovery & unify tier aliases (C4)**
   - Add a short TTL cache (e.g. 15–30s) to `discover_models()` and pass the discovered catalog into `resolve_tier_model()` in both `compat.py` and `jarvis_models.py` (replacing `[]`).
   - Apply `fast→economy` / `reasoning→strong` tier aliasing in `ModelRouter.complete()` (matching `complete_stream()`), and forward `max_output_tokens` and `temperature` to `OpenJarvisProvider`.
   - *Acceptance criteria:* Routing with blank `JARVIS_TIER_*_MODEL` selects an actual discovered Ollama model; repeated `/models` calls within TTL issue only 1 upstream discovery batch; `max_output_tokens` reaches `OpenJarvisClient.chat_completions*`.
 
-- [ ] **P1-3. Single-model residency & streaming accounting (D13)**
+- [x] **P1-3. Single-model residency & streaming accounting (D13)**
   - Document and set `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_KEEP_ALIVE=10m`, and `OLLAMA_MODELS=/Volumes/<drive>/ollama-models`.
   - Default `JARVIS_LLM_INTENT=false` (or use the same single active model) for local-only 16 GB setups to avoid load/unload thrashing.
   - Request `stream_options: {"include_usage": true}` on streaming completions when supported, falling back to char estimate; commit reservations in a fresh/safe session on `CancelledError`.
   - *Acceptance criteria:* Live check on Ollama with `ollama ps` shows at most 1 loaded model across consecutive intent + chat turns; cancelled stream cleanly reconciles `ai_budget_reservations`.
 
-- [ ] **P1-4. Parallel health probes & pooled HTTP clients**
+- [x] **P1-4. Parallel health probes & pooled HTTP clients**
   - Reuse a shared `httpx.AsyncClient` lifecycle (initialized/closed in FastAPI `lifespan`) inside `OpenJarvisClient` and `OllamaHealthClient`.
   - Run DB, Redis, OpenJarvis, and Ollama probes concurrently via `asyncio.gather()` in `collect_runtime_health()`; prime `psutil.cpu_percent(interval=None)` once at startup so the first call doesn't report `0.0%`.
   - *Acceptance criteria:* Simulated 2s timeout on all 4 probes finishes in `~2.2s` (not `~8s`); no `httpx.AsyncClient` is constructed per request.
 
-- [ ] **P1-5. Voice single-entry contract & session binding (D14, C5)**
+- [x] **P1-5. Voice single-entry contract & session binding (D14, C5)**
   - Auto-bind/create a `conversation_id` per `session_id` when `/api/v1/voice/events` dispatches transcripts, or run `/voice/events` in telemetry-only mode when paired with `/compat/v1`. Add `client_request_id` deduplication.
   - *Acceptance criteria:* Posting `voice.transcription_completed` without `conversation_id` (in dispatch mode) creates a conversation and persists the turn; replaying the same `client_request_id` is idempotent.
 
-- [ ] **P1-6. Rate limiting on compat/agent/voice endpoints**
+- [x] **P1-6. Rate limiting on compat/agent/voice endpoints**
   - Add per-principal/IP rate limiting on `/api/v1/compat/v1/*`, `/api/v1/jarvis/agents/*/message`, and `/api/v1/voice/events`.
   - *Acceptance criteria:* Exceeding the configured threshold returns `429 Too Many Requests` in mocked tests.
 
@@ -266,12 +266,12 @@
   - Verify `config.toml.example` (reconcile `[server] agent` vs `[agent] default_agent`) and `mcp_servers.json.example` against installed OpenJarvis; verify OpenJarvis `/v1/memory` and `isair/jarvis` local memory write-disable flags; audit `isair/jarvis` Flask port (must not bind `:5000`).
   - *Acceptance criteria:* `scripts/openjarvis serve` starts cleanly against the pinned version with zero config warnings; `lsof` confirms no `:5000` conflict.
 
-- [ ] **P2-2. Register `devos-agents` via shared manifest (C8)**
+- [x] **P2-2. Register `devos-agents` via shared manifest (C8)**
   - Extract a single agent manifest JSON shared between `packages/devos-agents` and `apps/api` (replacing duplicated `CUSTOM_AGENT_BLUEPRINTS`).
   - Import and invoke `register_all_agents()` in `scripts/openjarvis` (or via OpenJarvis plugin entry point); replace private `openjarvis.agents._stubs` import if a public base exists in the pinned release; constrain `packages/devos-agents` `requires-python = ">=3.11,<3.14"`.
   - *Acceptance criteria:* `GET /api/v1/jarvis/agents` reports all 7 custom agents with `live: true` against a running OpenJarvis instance.
 
-- [ ] **P2-3. Implement scoped DevOS internal tool adapter (C2)**
+- [x] **P2-3. Implement scoped DevOS internal tool adapter (C2)**
   - Expose minimal, scoped endpoints (or a local stdio/HTTP MCP server) for `devos_health`, `devos_memory_search`, `devos_memory_propose`, `devos_telemetry`, `devos_models` using a scoped service token.
   - *Acceptance criteria:* `memory_agent` can search approved memory and submit a *pending* (unapproved) memory proposal, and cannot read another user's private project memory or directly query Postgres.
 
