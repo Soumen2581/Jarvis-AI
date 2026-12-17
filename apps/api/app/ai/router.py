@@ -5,6 +5,8 @@ Reuses this single ModelRouter. Does not create a parallel routing engine.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -339,6 +341,133 @@ class ModelRouter:
                 "actual_usd": float(actual),
             }
         return response
+
+    async def complete_stream(
+        self,
+        messages: list[LLMMessage],
+        *,
+        provider: str | None = None,
+        model: str | None = None,
+        tier: str | None = None,
+        task_class: str | None = None,
+        db: AsyncSession | None = None,
+        user_id: UUID | None = None,
+        project_id: UUID | None = None,
+        execution_session_id: UUID | None = None,
+        conversation_id: UUID | None = None,
+        task_id: UUID | None = None,
+        client_request_id: str | None = None,
+        max_output_tokens: int | None = None,
+        enforce_budget: bool | None = None,
+    ) -> AsyncIterator[str]:
+        """Budget-aware streaming completion with clean cancellation reconciliation."""
+        tc = task_class or TaskClass.CHAT
+        tier_alias = {"fast": "economy", "reasoning": "strong"}.get(tier or "", tier)
+        choice = self.select_for_task(
+            tc,
+            tier=tier_alias,
+            preferred_provider=provider,
+            preferred_model=model,
+        )
+        chosen_provider = choice.provider
+        chosen_model = choice.model
+        max_out = max_output_tokens or self.settings.ai_default_max_output_tokens
+        enforce = (
+            self.settings.ai_budget_enforcement if enforce_budget is None else enforce_budget
+        )
+
+        spec = choice.spec or self.registry.get(chosen_provider, chosen_model)
+        if spec is None:
+            spec = ModelSpec(
+                provider=chosen_provider,
+                model=chosen_model,
+                capabilities=["chat"],
+                input_price_per_1k=None,
+                output_price_per_1k=None,
+                suitable_tasks=[tc],
+                pricing_source="unknown_model",
+            )
+
+        tokens_in_est = estimate_tokens_from_messages(messages)
+        estimated, pricing_unknown = estimate_cost_usd(
+            spec, tokens_in=tokens_in_est, tokens_out=max_out, settings=self.settings
+        )
+        reservation = None
+        if enforce:
+            if db is None:
+                raise BudgetDenied(
+                    "Budget enforcement requires a database session; "
+                    "refusing to stream without accounting."
+                )
+            reservation = await reserve_budget(
+                db,
+                spec=spec,
+                estimated_usd=estimated,
+                pricing_unknown=pricing_unknown,
+                task_class=tc,
+                routing_tier=choice.tier,
+                routing_rationale=choice.rationale,
+                scope=BudgetScope(
+                    user_id=user_id,
+                    project_id=project_id,
+                    execution_session_id=execution_session_id,
+                    conversation_id=conversation_id,
+                ),
+                client_request_id=client_request_id,
+                settings=self.settings,
+            )
+
+        provider_impl = self.get_provider(chosen_provider)
+        emitted_chars = 0
+        failed_reason: str | None = None
+        try:
+            stream_fn = getattr(provider_impl, "complete_stream", None)
+            if callable(stream_fn):
+                async for delta in stream_fn(messages, model=chosen_model):
+                    emitted_chars += len(delta)
+                    yield delta
+            else:
+                resp = await provider_impl.complete(messages, model=chosen_model)
+                if resp.content:
+                    emitted_chars += len(resp.content)
+                    yield resp.content
+        except asyncio.CancelledError:
+            failed_reason = "cancelled"
+            raise
+        except Exception as exc:
+            failed_reason = str(exc)
+            raise
+        finally:
+            if reservation is not None and db is not None:
+                tokens_out_est = max(0, emitted_chars // 4)
+                if failed_reason is not None and emitted_chars == 0:
+                    await commit_reservation(
+                        db,
+                        reservation,
+                        actual_usd=Decimal("0"),
+                        tokens_in=0,
+                        tokens_out=0,
+                        task_id=task_id,
+                        failure=True,
+                        failure_reason=failed_reason,
+                    )
+                else:
+                    actual, _ = actual_cost_usd(
+                        spec,
+                        tokens_in=tokens_in_est,
+                        tokens_out=tokens_out_est,
+                        settings=self.settings,
+                    )
+                    await commit_reservation(
+                        db,
+                        reservation,
+                        actual_usd=actual,
+                        tokens_in=tokens_in_est,
+                        tokens_out=tokens_out_est,
+                        task_id=task_id,
+                        failure=failed_reason is not None,
+                        failure_reason=failed_reason,
+                    )
 
 
 def get_model_router() -> ModelRouter:

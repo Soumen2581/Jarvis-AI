@@ -7,6 +7,7 @@ from app.api.v1 import (
     ai,
     assistant,
     auth_routes,
+    compat,
     executions,
     health,
     integrations,
@@ -14,6 +15,7 @@ from app.api.v1 import (
     proactive,
     intelligence,
     jarvis,
+    jarvis_models,
     memory,
     overview,
     projects,
@@ -35,6 +37,8 @@ api_router.include_router(ai.router, prefix="/api/v1")
 api_router.include_router(executions.router, prefix="/api/v1")
 api_router.include_router(tools.router, prefix="/api/v1")
 api_router.include_router(jarvis.router, prefix="/api/v1")
+api_router.include_router(jarvis_models.router, prefix="/api/v1")
+api_router.include_router(compat.router, prefix="/api/v1")
 api_router.include_router(sandbox.router, prefix="/api/v1")
 api_router.include_router(integrations.router, prefix="/api/v1")
 api_router.include_router(voice.router, prefix="/api/v1")
