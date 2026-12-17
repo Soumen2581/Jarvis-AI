@@ -554,6 +554,7 @@ export type AgentEvent = {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
@@ -981,10 +982,17 @@ export const api = {
         body: JSON.stringify(payload),
       }),
   },
+  auth: {
+    sseTicket: () =>
+      request<{ ticket: string; expires_in_seconds: number }>("/api/v1/auth/sse-ticket", {
+        method: "POST",
+      }),
+  },
   jarvis: {
     health: () => request<JarvisRuntimeHealth>("/api/v1/jarvis/health"),
     flags: () => request<JarvisFeatureFlags>("/api/v1/jarvis/flags"),
-    models: () => request<JarvisModelCatalog>("/api/v1/jarvis/models"),
+    models: (refresh = false) =>
+      request<JarvisModelCatalog>(`/api/v1/jarvis/models${refresh ? "?refresh=true" : ""}`),
     updateRouting: (payload: JarvisTierRoutingConfig) =>
       request<JarvisTierRoutingConfig>("/api/v1/jarvis/models/routing", {
         method: "PUT",
@@ -996,13 +1004,31 @@ export const api = {
         body: JSON.stringify(payload),
       }),
     agents: () => request<JarvisAgentsCatalog>("/api/v1/jarvis/agents"),
-    messageAgent: (agentId: string, message: string) =>
-      request<Record<string, unknown>>(`/api/v1/jarvis/agents/${encodeURIComponent(agentId)}/message`, {
-        method: "POST",
-        body: JSON.stringify({ message }),
-      }),
+    messageAgent: (
+      agentId: string,
+      message: string,
+      opts?: {
+        requested_tools?: string[];
+        approved_tools?: string[];
+        metadata?: Record<string, unknown>;
+      },
+    ) =>
+      request<Record<string, unknown>>(
+        `/api/v1/jarvis/agents/${encodeURIComponent(agentId)}/message`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            message,
+            ...(opts?.requested_tools?.length ? { requested_tools: opts.requested_tools } : {}),
+            ...(opts?.approved_tools?.length ? { approved_tools: opts.approved_tools } : {}),
+            ...(opts?.metadata ? { metadata: opts.metadata } : {}),
+          }),
+        },
+      ),
     mcp: () => request<JarvisMCPControl>("/api/v1/jarvis/mcp"),
     traces: (limit = 20) => request<JarvisTracesResponse>(`/api/v1/jarvis/traces?limit=${limit}`),
+    trace: (traceId: string) =>
+      request<Record<string, unknown>>(`/api/v1/jarvis/traces/${encodeURIComponent(traceId)}`),
     interrupt: (sessionId?: string) =>
       request<{ cancelled_count: number; orb_state: AssistantOrbState }>("/api/v1/voice/interrupt", {
         method: "POST",
@@ -1091,6 +1117,7 @@ export type JarvisDiscoveredModel = {
   quantization_level: string | null;
   owned_by: string | null;
   is_local: boolean;
+  context_window?: number | null;
   estimated_billions: number | null;
 };
 

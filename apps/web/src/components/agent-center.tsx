@@ -1,39 +1,103 @@
 "use client";
 
-import { useState } from "react";
-import { Send } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, RefreshCw, Send, Square } from "lucide-react";
 import {
   api,
   type AgentDefinition,
   type JarvisAgentsCatalog,
   type JarvisTracesResponse,
 } from "@/lib/api";
+import { useJarvisStream } from "@/lib/use-jarvis-stream";
 import SpotlightCard from "@/components/reactbits/SpotlightCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
+function agentEventTone(name: string): string {
+  if (name.includes("error") || name.includes("security_block")) return "text-rose-300";
+  if (name.includes("cancelled")) return "text-amber-300";
+  if (name.includes("tool_") || name.includes("trace_")) return "text-violet-300";
+  if (name.includes("completed")) return "text-emerald-300";
+  return "text-sky-300";
+}
+
 export function AgentCenter({
   initialCatalog,
   initialTraces,
   engineeringAgents,
-  error,
+  error: initialError,
 }: {
   initialCatalog: JarvisAgentsCatalog | null;
   initialTraces: JarvisTracesResponse | null;
   engineeringAgents: AgentDefinition[];
   error: string | null;
 }) {
+  const [catalog, setCatalog] = useState<JarvisAgentsCatalog | null>(initialCatalog);
+  const [tracesRes, setTracesRes] = useState<JarvisTracesResponse | null>(initialTraces);
+  const [error, setError] = useState<string | null>(initialError);
+  const [refreshing, setRefreshing] = useState(false);
+
   const [selectedId, setSelectedId] = useState<string>("assistant_agent");
   const [message, setMessage] = useState("");
+  const [requestedTools, setRequestedTools] = useState<string[]>([]);
+  const [approvedTools, setApprovedTools] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [reply, setReply] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  const catalog = initialCatalog;
-  const traces = initialTraces?.traces ?? [];
+  const [expandedTrace, setExpandedTrace] = useState<string | null>(null);
+  const [traceDetails, setTraceDetails] = useState<Record<string, unknown>>({});
+  const [traceLoading, setTraceLoading] = useState<string | null>(null);
+
+  const { connected, recentEvents } = useJarvisStream();
+  const agentEvents = useMemo(
+    () => recentEvents.filter((ev) => ev.event.startsWith("agent.")).slice(0, 12),
+    [recentEvents],
+  );
+
+  const agents = catalog?.agents ?? [];
+  const selectedAgent = agents.find((a) => a.id === selectedId) ?? null;
+  const traces = tracesRes?.traces ?? [];
   const online = catalog?.openjarvis_status === "ok";
+
+  const selectAgent = (id: string) => {
+    setSelectedId(id);
+    setRequestedTools([]);
+    setApprovedTools([]);
+    setSendError(null);
+  };
+
+  const toggleTool = (tool: string, kind: "requested" | "approved") => {
+    if (kind === "requested") {
+      setRequestedTools((prev) =>
+        prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool],
+      );
+      setApprovedTools((prev) => (requestedTools.includes(tool) ? prev.filter((t) => t !== tool) : prev));
+    } else {
+      setApprovedTools((prev) =>
+        prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool],
+      );
+      if (!requestedTools.includes(tool)) {
+        setRequestedTools((prev) => [...prev, tool]);
+      }
+    }
+  };
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const [c, t] = await Promise.all([api.jarvis.agents(), api.jarvis.traces(20)]);
+      setCatalog(c);
+      setTracesRes(t);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh agents");
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   const handleRun = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,12 +106,45 @@ export function AgentCenter({
     setSendError(null);
     setReply(null);
     try {
-      const res = await api.jarvis.messageAgent(selectedId, message.trim());
+      const res = await api.jarvis.messageAgent(selectedId, message.trim(), {
+        requested_tools: requestedTools,
+        approved_tools: approvedTools,
+      });
       setReply(JSON.stringify(res, null, 2));
+      void api.jarvis.traces(20).then(setTracesRes).catch(() => undefined);
     } catch (err) {
       setSendError(err instanceof Error ? err.message : "Agent request failed");
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleInterrupt = async () => {
+    try {
+      await api.jarvis.interrupt();
+    } catch {
+      // surfaced via stream/error
+    }
+  };
+
+  const toggleTrace = async (traceId: string) => {
+    if (expandedTrace === traceId) {
+      setExpandedTrace(null);
+      return;
+    }
+    setExpandedTrace(traceId);
+    if (traceDetails[traceId]) return;
+    setTraceLoading(traceId);
+    try {
+      const detail = await api.jarvis.trace(traceId);
+      setTraceDetails((prev) => ({ ...prev, [traceId]: detail }));
+    } catch (err) {
+      setTraceDetails((prev) => ({
+        ...prev,
+        [traceId]: { error: err instanceof Error ? err.message : "Failed to load trace" },
+      }));
+    } finally {
+      setTraceLoading(null);
     }
   };
 
@@ -65,16 +162,22 @@ export function AgentCenter({
         <div>
           <h2 className="text-sm font-semibold text-slate-100">JARVIS Custom & OpenJarvis Agents</h2>
           <p className="text-xs text-slate-400">
-            {catalog?.detail ?? "Registered via packages/devos-agents into OpenJarvis AgentRegistry."}
+            {catalog?.detail ?? "Registered via packages/devos-agents manifest into OpenJarvis."}
           </p>
         </div>
-        <Badge variant={online ? "success" : catalog?.openjarvis_status === "disabled" ? "muted" : "danger"}>
-          OpenJarvis: {catalog?.openjarvis_status ?? "offline"}
-        </Badge>
+        <div className="flex items-center gap-2">
+          <Badge variant={online ? "success" : catalog?.openjarvis_status === "disabled" ? "muted" : "danger"}>
+            OpenJarvis: {catalog?.openjarvis_status ?? "offline"}
+          </Badge>
+          <Button variant="ghost" size="sm" onClick={() => void refresh()} disabled={refreshing}>
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {(catalog?.agents ?? []).map((agent) => {
+        {agents.map((agent) => {
           const isLive = Boolean(agent.metadata?.live);
           const tier = String(agent.metadata?.preferred_tier ?? "standard");
           const isSelected = selectedId === agent.id;
@@ -83,7 +186,7 @@ export function AgentCenter({
               key={agent.id}
               theme="dark"
               spotlightColor="rgba(56, 189, 248, 0.14)"
-              onClick={() => setSelectedId(agent.id)}
+              onClick={() => selectAgent(agent.id)}
               className={`cursor-pointer rounded-xl border p-4 transition ${
                 isSelected
                   ? "border-sky-400/50 bg-[#0d182d]/90"
@@ -115,54 +218,167 @@ export function AgentCenter({
         })}
       </div>
 
-      <Card>
-        <CardHeader
-          title={`Invoke Agent · ${selectedId}`}
-          description="Requires OpenJarvis running with OPENJARVIS_ENABLED=true and operator role."
-        />
-        <CardBody className="space-y-3">
-          <form onSubmit={handleRun} className="flex gap-2">
-            <Input
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder={`Send a message to ${selectedId}...`}
-              disabled={!online || sending}
-            />
-            <Button type="submit" disabled={!online || sending || !message.trim()}>
-              <Send className="h-3.5 w-3.5" /> {sending ? "Running..." : "Send"}
-            </Button>
-          </form>
-          {sendError ? <p className="text-xs text-rose-300">{sendError}</p> : null}
-          {reply ? (
-            <pre className="max-h-64 overflow-auto rounded-lg border border-slate-400/15 bg-slate-950/80 p-3 font-mono text-xs text-slate-200">
-              {reply}
-            </pre>
-          ) : null}
-        </CardBody>
-      </Card>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title={`Invoke Agent · ${selectedId}`}
+            description="Requires OpenJarvis running with OPENJARVIS_ENABLED=true and operator role."
+          />
+          <CardBody className="space-y-3">
+            {selectedAgent && selectedAgent.tools.length > 0 ? (
+              <div className="space-y-2 rounded-lg border border-slate-400/10 bg-slate-950/50 p-3 text-xs">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                  Optional Tool Policy Grants (fail-closed)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {selectedAgent.tools.map((tool) => {
+                    const req = requestedTools.includes(tool);
+                    const app = approvedTools.includes(tool);
+                    return (
+                      <div
+                        key={tool}
+                        className="flex items-center gap-1.5 rounded-md border border-slate-400/15 bg-slate-900/80 px-2 py-1"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleTool(tool, "requested")}
+                          className={`font-mono text-[11px] ${
+                            req ? "text-sky-300" : "text-slate-400 hover:text-slate-200"
+                          }`}
+                          title="Include in requested_tools"
+                        >
+                          {req ? "✓ " : "+ "}
+                          {tool}
+                        </button>
+                        {req ? (
+                          <button
+                            type="button"
+                            onClick={() => toggleTool(tool, "approved")}
+                            className={`rounded px-1 text-[10px] ${
+                              app
+                                ? "bg-amber-500/20 text-amber-300"
+                                : "bg-slate-800 text-slate-400 hover:text-slate-200"
+                            }`}
+                            title="Explicitly pre-approve gated tool"
+                          >
+                            {app ? "approved" : "approve?"}
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <form onSubmit={handleRun} className="flex gap-2">
+              <Input
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder={`Send a message to ${selectedId}...`}
+                disabled={!online || sending}
+              />
+              <Button type="submit" disabled={!online || sending || !message.trim()}>
+                <Send className="h-3.5 w-3.5" /> {sending ? "Running..." : "Send"}
+              </Button>
+              {sending ? (
+                <Button type="button" variant="danger" onClick={() => void handleInterrupt()}>
+                  <Square className="h-3 w-3" /> Stop
+                </Button>
+              ) : null}
+            </form>
+            {sendError ? <p className="text-xs text-rose-300">{sendError}</p> : null}
+            {reply ? (
+              <pre className="max-h-64 overflow-auto rounded-lg border border-slate-400/15 bg-slate-950/80 p-3 font-mono text-xs text-slate-200">
+                {reply}
+              </pre>
+            ) : null}
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Live Agent Activity"
+            description="Relayed from OpenJarvis WebSocket over SSE."
+            action={
+              <Badge variant={connected ? "success" : "muted"}>
+                {connected ? "Live" : "Offline"}
+              </Badge>
+            }
+          />
+          <CardBody>
+            {agentEvents.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                No live agent events yet. Start a run to inspect inference, tool, and trace steps.
+              </p>
+            ) : (
+              <ul className="max-h-64 space-y-1.5 overflow-y-auto text-xs">
+                {agentEvents.map((ev) => (
+                  <li
+                    key={`${ev.id}-${ev.event}`}
+                    className="rounded-md border border-slate-400/10 bg-slate-950/60 px-2.5 py-1.5"
+                  >
+                    <span className={`font-mono text-[11px] ${agentEventTone(ev.event)}`}>
+                      {ev.event}
+                    </span>
+                    {typeof ev.agent_id === "string" || typeof ev.tool === "string" ? (
+                      <p className="truncate text-[11px] text-slate-400">
+                        {[ev.agent_id, ev.tool].filter(Boolean).join(" · ")}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardBody>
+        </Card>
+      </div>
 
       <Card>
         <CardHeader
           title="Recent Execution Traces"
-          description="Proxied from OpenJarvis /v1/traces."
+          description="Proxied from OpenJarvis /v1/traces. Click a trace to inspect full steps."
         />
         <CardBody>
           {traces.length === 0 ? (
             <p className="text-xs text-slate-400">
-              {initialTraces?.detail ?? "No traces recorded yet."}
+              {tracesRes?.detail ?? "No traces recorded yet."}
             </p>
           ) : (
             <div className="divide-y divide-slate-400/10 text-xs">
-              {traces.map((t) => (
-                <div key={t.trace_id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="font-mono text-slate-200">{t.trace_id}</span>
-                  <span className="text-slate-400">{t.agent_id ?? "—"}</span>
-                  <span className="font-mono text-slate-400">
-                    {t.duration_ms != null ? `${t.duration_ms} ms` : "—"}
-                  </span>
-                  <Badge variant={t.status === "ok" ? "success" : "muted"}>{t.status}</Badge>
-                </div>
-              ))}
+              {traces.map((t) => {
+                const open = expandedTrace === t.trace_id;
+                return (
+                  <div key={t.trace_id} className="py-2">
+                    <button
+                      type="button"
+                      onClick={() => void toggleTrace(t.trace_id)}
+                      className="flex w-full items-center justify-between gap-3 text-left transition hover:text-slate-100"
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-mono text-slate-200">
+                        {open ? (
+                          <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                        {t.trace_id}
+                      </span>
+                      <span className="text-slate-400">{t.agent_id ?? "—"}</span>
+                      <span className="font-mono text-slate-400">
+                        {t.duration_ms != null ? `${t.duration_ms} ms` : "—"}
+                      </span>
+                      <Badge variant={t.status === "ok" ? "success" : "muted"}>{t.status}</Badge>
+                    </button>
+                    {open ? (
+                      <pre className="mt-2 max-h-60 overflow-auto rounded-lg border border-slate-400/15 bg-slate-950/85 p-2.5 font-mono text-[11px] text-slate-300">
+                        {traceLoading === t.trace_id
+                          ? "Loading trace details..."
+                          : JSON.stringify(traceDetails[t.trace_id] ?? t, null, 2)}
+                      </pre>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           )}
         </CardBody>

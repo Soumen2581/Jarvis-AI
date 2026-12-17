@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   api,
   type AIStatus,
@@ -18,17 +19,27 @@ function formatSize(bytes: number | null): string {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 }
 
+function formatContext(ctx: number | null | undefined): string | null {
+  if (!ctx || !Number.isFinite(ctx)) return null;
+  if (ctx >= 1024) return `${Math.round(ctx / 1024)}k ctx`;
+  return `${ctx} ctx`;
+}
+
 export function ModelCenter({
   initialCatalog,
   overview,
   aiStatus,
-  error,
+  error: initialError,
 }: {
   initialCatalog: JarvisModelCatalog | null;
   overview: OverviewStats | null;
   aiStatus: AIStatus | null;
   error: string | null;
 }) {
+  const [catalog, setCatalog] = useState<JarvisModelCatalog | null>(initialCatalog);
+  const [error, setError] = useState<string | null>(initialError);
+  const [refreshing, setRefreshing] = useState(false);
+
   const [fast, setFast] = useState(initialCatalog?.tier_config.fast ?? "");
   const [standard, setStandard] = useState(initialCatalog?.tier_config.standard ?? "");
   const [reasoning, setReasoning] = useState(initialCatalog?.tier_config.reasoning ?? "");
@@ -39,7 +50,27 @@ export function ModelCenter({
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
   const [samplePrompt, setSamplePrompt] = useState("");
+  const [requiresTools, setRequiresTools] = useState(false);
+  const [isVoice, setIsVoice] = useState(false);
   const [classification, setClassification] = useState<JarvisClassifyResponse | null>(null);
+  const [classifyError, setClassifyError] = useState<string | null>(null);
+
+  const refreshModels = useCallback(async (force = true) => {
+    setRefreshing(true);
+    try {
+      const next = await api.jarvis.models(force);
+      setCatalog(next);
+      setFast(next.tier_config.fast ?? "");
+      setStandard(next.tier_config.standard ?? "");
+      setReasoning(next.tier_config.reasoning ?? "");
+      setPreferLoaded(next.tier_config.prefer_loaded_model);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh model catalog");
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,6 +83,7 @@ export function ModelCenter({
         reasoning: reasoning.trim() || null,
         prefer_loaded_model: preferLoaded,
       });
+      await refreshModels(true);
       setSaveMsg("Tier routing updated.");
     } catch (err) {
       setSaveMsg(err instanceof Error ? err.message : "Failed to save routing");
@@ -63,15 +95,22 @@ export function ModelCenter({
   const handleClassify = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!samplePrompt.trim()) return;
+    setClassifyError(null);
     try {
-      const res = await api.jarvis.classify({ prompt: samplePrompt.trim() });
+      const res = await api.jarvis.classify({
+        prompt: samplePrompt.trim(),
+        requires_tools: requiresTools,
+        is_voice: isVoice,
+      });
       setClassification(res);
-    } catch {
+    } catch (err) {
       setClassification(null);
+      setClassifyError(err instanceof Error ? err.message : "Classification failed");
     }
   };
 
-  const models = initialCatalog?.models ?? [];
+  const models = catalog?.models ?? [];
+  const runningCount = catalog?.running_models?.length ?? 0;
 
   return (
     <div className="space-y-6">
@@ -91,7 +130,7 @@ export function ModelCenter({
                 Tier · {tier}
               </p>
               <p className="truncate font-mono text-sm text-slate-100">
-                {initialCatalog?.resolved_tiers?.[tier] ?? "Unassigned"}
+                {catalog?.resolved_tiers?.[tier] ?? "Unassigned"}
               </p>
             </CardBody>
           </Card>
@@ -103,47 +142,71 @@ export function ModelCenter({
           title="Installed Models (Shared Ollama & OpenJarvis)"
           description="Single Ollama daemon — DevOS never loads duplicate inference runtimes."
           action={
-            <div className="flex gap-1.5">
-              <Badge variant={initialCatalog?.ollama_status === "ok" ? "success" : "danger"}>
-                Ollama: {initialCatalog?.ollama_status ?? "offline"}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant={runningCount > 1 ? "warning" : runningCount === 1 ? "success" : "muted"}>
+                {runningCount === 0
+                  ? "0 resident"
+                  : `${runningCount} resident${runningCount > 1 ? " (swap risk)" : ""}`}
+              </Badge>
+              <Badge variant={catalog?.ollama_status === "ok" ? "success" : "danger"}>
+                Ollama: {catalog?.ollama_status ?? "offline"}
               </Badge>
               <Badge
                 variant={
-                  initialCatalog?.openjarvis_status === "ok"
+                  catalog?.openjarvis_status === "ok"
                     ? "success"
-                    : initialCatalog?.openjarvis_status === "disabled"
+                    : catalog?.openjarvis_status === "disabled"
                       ? "muted"
                       : "danger"
                 }
               >
-                OJ: {initialCatalog?.openjarvis_status ?? "offline"}
+                OJ: {catalog?.openjarvis_status ?? "offline"}
               </Badge>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void refreshModels(true)}
+                disabled={refreshing}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                Refresh
+              </Button>
             </div>
           }
         />
         <CardBody>
           {models.length === 0 ? (
             <p className="text-xs text-slate-400">
-              {initialCatalog?.detail ?? "No installed local models discovered."}
+              {catalog?.detail ?? "No installed local models discovered."}
             </p>
           ) : (
             <div className="divide-y divide-slate-400/10 text-xs">
-              {models.map((m) => (
-                <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                  <div>
-                    <p className="font-mono text-slate-100">{m.id}</p>
-                    <p className="text-slate-400">
-                      {m.family ?? "—"} · {m.parameter_size ?? "—"} · {m.quantization_level ?? "—"}
-                    </p>
+              {models.map((m) => {
+                const ctx = formatContext(m.context_window);
+                return (
+                  <div
+                    key={m.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                  >
+                    <div>
+                      <p className="font-mono text-slate-100">{m.id}</p>
+                      <p className="text-slate-400">
+                        {m.family ?? "—"} · {m.parameter_size ?? "—"} · {m.quantization_level ?? "—"}
+                        {ctx ? ` · ${ctx}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-slate-400">{formatSize(m.size_bytes)}</span>
+                      <Badge variant={m.is_local ? "info" : "warning"}>
+                        {m.is_local ? "local · $0" : "cloud/unverified"}
+                      </Badge>
+                      <Badge variant={m.running ? "success" : "muted"}>
+                        {m.running ? "loaded" : m.source}
+                      </Badge>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-slate-400">{formatSize(m.size_bytes)}</span>
-                    <Badge variant={m.running ? "success" : "muted"}>
-                      {m.running ? "loaded" : m.source}
-                    </Badge>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardBody>
@@ -190,7 +253,7 @@ export function ModelCenter({
                   checked={preferLoaded}
                   onChange={(e) => setPreferLoaded(e.target.checked)}
                 />
-                Prefer already-loaded model on ties (reduces 16 GB VRAM swapping)
+                Prefer already-loaded model on ties (reduces 16 GB unified memory swapping)
               </label>
               <div className="flex items-center gap-3">
                 <Button type="submit" disabled={saving}>
@@ -208,23 +271,48 @@ export function ModelCenter({
             description="Deterministic-first tier evaluation (POST /api/v1/jarvis/models/classify)."
           />
           <CardBody className="space-y-3">
-            <form onSubmit={handleClassify} className="flex gap-2">
-              <Input
-                value={samplePrompt}
-                onChange={(e) => setSamplePrompt(e.target.value)}
-                placeholder="Type a prompt to test routing..."
-              />
-              <Button type="submit" variant="secondary">
-                Test
-              </Button>
+            <form onSubmit={handleClassify} className="space-y-2.5">
+              <div className="flex gap-2">
+                <Input
+                  value={samplePrompt}
+                  onChange={(e) => setSamplePrompt(e.target.value)}
+                  placeholder="Type a prompt to test routing..."
+                />
+                <Button type="submit" variant="secondary">
+                  Test
+                </Button>
+              </div>
+              <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={requiresTools}
+                    onChange={(e) => setRequiresTools(e.target.checked)}
+                  />
+                  requires_tools
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={isVoice}
+                    onChange={(e) => setIsVoice(e.target.checked)}
+                  />
+                  is_voice
+                </label>
+              </div>
             </form>
+            {classifyError ? <p className="text-xs text-rose-300">{classifyError}</p> : null}
             {classification ? (
               <div className="space-y-1.5 rounded-lg border border-slate-400/15 bg-slate-950/70 p-3 text-xs">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="violet">{classification.tier}</Badge>
                   <span className="font-mono text-slate-300">
                     score {classification.score.toFixed(2)}
                   </span>
+                  {classification.resolved_model ? (
+                    <Badge variant="info">{classification.resolved_model}</Badge>
+                  ) : null}
+                  {classification.ambiguous ? <Badge variant="warning">ambiguous</Badge> : null}
                 </div>
                 <p className="text-slate-400">{classification.rationale}</p>
               </div>

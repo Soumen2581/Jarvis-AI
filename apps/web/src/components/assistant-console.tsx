@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { Check, Copy } from "lucide-react";
+import ReactMarkdown from "react-markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -38,8 +40,19 @@ export function AssistantConsole({
   const [error, setError] = useState<string | null>(null);
   const [inbox, setInbox] = useState<AssistantInbox | null>(null);
   const [confirmExec, setConfirmExec] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const lastRequestId = useRef<string | null>(null);
+
+  const copyMessage = useCallback(async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+    } catch {
+      // clipboard denied or unavailable
+    }
+  }, []);
 
   const refreshList = useCallback(async () => {
     const rows = await api.assistant.listConversations(projectId || undefined);
@@ -274,7 +287,7 @@ export function AssistantConsole({
         </CardBody>
       </Card>
 
-      <Card className="flex h-[calc(100vh-10rem)] flex-col overflow-hidden">
+      <Card className="flex h-[calc(100vh-15.5rem)] min-h-[480px] flex-col overflow-hidden">
         <CardHeader
           title="Assistant"
           description={
@@ -309,10 +322,34 @@ export function AssistantConsole({
                         : ""}
                     </Badge>
                   ) : null}
+                  {m.content ? (
+                    <button
+                      type="button"
+                      onClick={() => void copyMessage(m.id, m.content)}
+                      className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-400 transition hover:bg-slate-800/80 hover:text-slate-100"
+                      title="Copy message"
+                    >
+                      {copiedId === m.id ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-400" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" /> Copy
+                        </>
+                      )}
+                    </button>
+                  ) : null}
                 </div>
-                <p className="whitespace-pre-wrap">{m.content}</p>
+                {m.role === "assistant" ? (
+                  <div className="space-y-2 leading-relaxed [&_a]:text-sky-300 [&_a]:underline [&_code]:rounded [&_code]:bg-slate-950/80 [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_code]:text-sky-200 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:font-medium [&_li]:ml-4 [&_ol]:list-decimal [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-slate-400/15 [&_pre]:bg-slate-950/90 [&_pre]:p-2.5 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc">
+                    <ReactMarkdown>{m.content}</ReactMarkdown>
+                  </div>
+                ) : (
+                  <p className="whitespace-pre-wrap">{m.content}</p>
+                )}
                 {m.role === "assistant" && m.intent_route?.rationale ? (
-                  <p className="mt-1 text-[11px] text-slate-500">
+                  <p className="mt-1 text-[11px] text-slate-400">
                     Routing: {String(m.intent_route.rationale)}
                     {typeof m.intent_route.confidence === "number"
                       ? ` (${Math.round(Number(m.intent_route.confidence) * 100)}%)`
@@ -320,15 +357,15 @@ export function AssistantConsole({
                   </p>
                 ) : null}
                 {m.pending_action?.kind === "clarification" ? (
-                  <p className="mt-2 text-xs text-amber-800">
+                  <p className="mt-2 text-xs text-amber-300">
                     Clarification needed — reply with more detail (project, goal, or prior item).
                   </p>
                 ) : null}
                 {m.execution_session_id ? (
-                  <p className="mt-2 text-xs">
+                  <p className="mt-2 text-xs text-slate-300">
                     Execution:{" "}
                     <Link
-                      className="text-teal-700 underline"
+                      className="text-sky-300 underline hover:text-sky-200"
                       href={`/execution/${m.execution_session_id}`}
                     >
                       {m.execution_session_id.slice(0, 8)}…

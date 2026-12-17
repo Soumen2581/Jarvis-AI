@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useReducedMotion } from "@/lib/use-jarvis-stream";
+import { usePageVisible, useReducedMotion } from "@/lib/use-jarvis-stream";
 
 const Aurora = dynamic(() => import("@/components/reactbits/Aurora"), {
   ssr: false,
@@ -11,6 +11,7 @@ const Aurora = dynamic(() => import("@/components/reactbits/Aurora"), {
 /** Single subtle atmospheric background; paused/hidden when reduced motion is enabled. */
 export function AmbientAurora() {
   const reduced = useReducedMotion();
+  const visible = usePageVisible();
   if (reduced) return null;
 
   return (
@@ -26,7 +27,7 @@ export function AmbientAurora() {
         opacity={0.38}
         dpr={1}
         mouseInteraction={false}
-        paused={reduced}
+        paused={reduced || !visible}
       />
     </div>
   );

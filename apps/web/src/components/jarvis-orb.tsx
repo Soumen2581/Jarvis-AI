@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import type { AssistantOrbState } from "@/lib/api";
-import { useReducedMotion } from "@/lib/use-jarvis-stream";
+import { usePageVisible, useReducedMotion } from "@/lib/use-jarvis-stream";
 import DecryptedText from "@/components/reactbits/DecryptedText";
 import { Badge } from "@/components/ui/badge";
 
@@ -23,7 +23,7 @@ type OrbVisual = {
   badgeVariant: "info" | "success" | "warning" | "danger" | "violet" | "muted";
 };
 
-const STATE_MAP: Record<AssistantOrbState, OrbVisual> = {
+export const ORB_STATE_META: Record<AssistantOrbState, OrbVisual> = {
   offline: {
     phase: "idle",
     color: "#334155",
@@ -116,6 +116,39 @@ const STATE_MAP: Record<AssistantOrbState, OrbVisual> = {
   },
 };
 
+const WAVE_WEIGHTS = [0.28, 0.52, 0.78, 0.45, 0.92, 1.0, 0.86, 0.56, 0.82, 0.48, 0.28];
+
+/** GPU-composited audio waveform rendered strictly while listening/speaking or receiving mic audio. */
+export function AudioWaveform({
+  level,
+  active,
+  bars = 11,
+  className = "",
+}: {
+  level: number;
+  active: boolean;
+  bars?: number;
+  className?: string;
+}) {
+  if (!active) return null;
+  const clamped = Math.max(0.18, Math.min(1, level));
+  const weights = WAVE_WEIGHTS.slice(0, bars);
+  return (
+    <div
+      className={`flex h-4 items-center gap-[3px] ${className}`}
+      aria-label={`Audio level ${Math.round(Math.max(0, Math.min(1, level)) * 100)}%`}
+    >
+      {weights.map((weight, i) => (
+        <span
+          key={i}
+          className="h-4 w-0.5 origin-center rounded-full bg-sky-300/85 transition-transform duration-100 will-change-transform"
+          style={{ transform: `scaleY(${Math.max(0.16, clamped * weight)})` }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function JarvisOrb({
   state,
   audioLevel = 0,
@@ -132,7 +165,8 @@ export function JarvisOrb({
   compact?: boolean;
 }) {
   const reduced = useReducedMotion();
-  const visual = STATE_MAP[state] ?? STATE_MAP.idle;
+  const visible = usePageVisible();
+  const visual = ORB_STATE_META[state] ?? ORB_STATE_META.idle;
   const activeWave = state === "listening" || state === "speaking" || audioLevel > 0.02;
   const clampedLevel = Math.max(0, Math.min(1, audioLevel));
 
@@ -155,8 +189,8 @@ export function JarvisOrb({
           highlight={visual.highlight}
           speed={visual.speed}
           intensity={visual.intensity}
-          followPointer={!reduced && !compact}
-          paused={reduced || state === "offline"}
+          followPointer={!reduced && visible && !compact}
+          paused={reduced || !visible || state === "offline"}
           onClick={onClick}
           ariaLabel={`JARVIS state: ${visual.label}`}
         />
@@ -179,20 +213,7 @@ export function JarvisOrb({
             )}
           </Badge>
           {detail ? <p className="max-w-xs truncate text-xs text-slate-400">{detail}</p> : null}
-          {activeWave ? (
-            <div className="mt-1 flex h-4 items-center gap-1" aria-label="Audio level">
-              {[0.35, 0.7, 1, 0.6, 0.85, 0.5, 0.3].map((weight, i) => {
-                const h = Math.max(3, Math.round((clampedLevel || 0.25) * weight * 16));
-                return (
-                  <span
-                    key={i}
-                    className="w-0.5 rounded-full bg-sky-300/80 transition-[height] duration-100"
-                    style={{ height: `${h}px` }}
-                  />
-                );
-              })}
-            </div>
-          ) : null}
+          <AudioWaveform level={clampedLevel || 0.22} active={activeWave} className="mt-1" />
         </div>
       ) : null}
     </div>
