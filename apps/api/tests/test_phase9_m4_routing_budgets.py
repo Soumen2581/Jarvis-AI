@@ -442,6 +442,7 @@ def test_provider_bypass_detection_scan():
     allowed = {
         "ai/openai_provider.py",
         "ai/anthropic_provider.py",
+        "ai/openjarvis_provider.py",
         "ai/router.py",
         "voice/openai_audio.py",  # metered via voice service wrapper
         "ai/embeddings.py",  # metered via metered_embedding

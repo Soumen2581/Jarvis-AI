@@ -1,13 +1,16 @@
-"""JARVIS foundation endpoints — intent routing and approval policies."""
+"""JARVIS foundation endpoints — intent routing, approval policies, health, flags."""
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import AuthPrincipal, get_current_principal
 from app.db.session import get_db
 from app.interfaces.intent import IntentRequest, IntentRoute
+from app.schemas.jarvis_platform import FeatureFlagsResponse, RuntimeHealthResponse
 from app.services.approvals import ApprovalPolicy, list_approval_policies
 from app.services.event_bus import publish_system_event
 from app.services.intent import get_intent_router
+from app.services.system_health import collect_runtime_health, get_feature_flags
 
 router = APIRouter(prefix="/jarvis", tags=["jarvis"])
 
@@ -33,3 +36,17 @@ async def route_intent(
 @router.get("/approvals", response_model=list[ApprovalPolicy])
 async def get_approval_policies() -> list[ApprovalPolicy]:
     return list_approval_policies()
+
+
+@router.get("/flags", response_model=FeatureFlagsResponse)
+async def get_jarvis_flags(
+    _principal: AuthPrincipal = Depends(get_current_principal),
+) -> FeatureFlagsResponse:
+    return get_feature_flags()
+
+
+@router.get("/health", response_model=RuntimeHealthResponse)
+async def get_jarvis_health(
+    _principal: AuthPrincipal = Depends(get_current_principal),
+) -> RuntimeHealthResponse:
+    return await collect_runtime_health()

@@ -1,0 +1,13 @@
+{
+  "_comment": "Isolated isair/jarvis configuration for DevOS JARVIS (personal/non-commercial use only). Copy to config/voicejarvis/config.json (gitignored) and launch with scripts/voicejarvis.",
+  "llm_provider": "openai_compatible",
+  "llm_base_url": "http://127.0.0.1:8100/api/v1/compat/v1",
+  "llm_api_key": "",
+  "llm_chat_model": "devos-assistant",
+  "fast_model": "",
+  "mcps": {},
+  "web_search_enabled": false,
+  "wikipedia_fallback_enabled": false,
+  "location_enabled": false,
+  "location_auto_detect": false
+}

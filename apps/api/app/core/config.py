@@ -143,6 +143,34 @@ class Settings(BaseSettings):
     sandbox_docker_user: str = Field(default="65534:65534", alias="SANDBOX_DOCKER_USER")
     autonomous_apply_writes: bool = Field(default=True, alias="AUTONOMOUS_APPLY_WRITES")
 
+    # --- JARVIS Integration (OpenJarvis + shared Ollama + voice daemon) ---
+    web_port: int = Field(default=3100, alias="WEB_PORT")
+    openjarvis_enabled: bool = Field(default=False, alias="OPENJARVIS_ENABLED")
+    openjarvis_host: str = Field(default="127.0.0.1", alias="OPENJARVIS_HOST")
+    openjarvis_port: int = Field(default=8000, alias="OPENJARVIS_PORT")
+    openjarvis_base_url: str = Field(
+        default="http://127.0.0.1:8000",
+        alias="OPENJARVIS_BASE_URL",
+    )
+    openjarvis_api_key: str | None = Field(default=None, alias="OPENJARVIS_API_KEY")
+    openjarvis_timeout_seconds: int = Field(default=120, alias="OPENJARVIS_TIMEOUT_SECONDS")
+    openjarvis_default_model: str = Field(default="", alias="OPENJARVIS_DEFAULT_MODEL")
+
+    ollama_host: str = Field(default="http://127.0.0.1:11434", alias="OLLAMA_HOST")
+
+    jarvis_tier_fast_model: str = Field(default="", alias="JARVIS_TIER_FAST_MODEL")
+    jarvis_tier_standard_model: str = Field(default="", alias="JARVIS_TIER_STANDARD_MODEL")
+    jarvis_tier_reasoning_model: str = Field(default="", alias="JARVIS_TIER_REASONING_MODEL")
+
+    # Safe-by-default feature flags
+    voice_daemon_enabled: bool = Field(default=False, alias="VOICE_DAEMON_ENABLED")
+    wake_word_enabled: bool = Field(default=False, alias="WAKE_WORD_ENABLED")
+    desktop_actions_enabled: bool = Field(default=False, alias="DESKTOP_ACTIONS_ENABLED")
+    autonomous_execution_enabled: bool = Field(
+        default=False,
+        alias="AUTONOMOUS_EXECUTION_ENABLED",
+    )
+
     @field_validator("api_cors_origins", mode="before")
     @classmethod
     def parse_cors(cls, value: object) -> object:
@@ -157,6 +185,19 @@ class Settings(BaseSettings):
     @property
     def anthropic_configured(self) -> bool:
         return bool(self.anthropic_api_key and self.anthropic_api_key.strip())
+
+    @property
+    def openjarvis_configured(self) -> bool:
+        return bool(self.openjarvis_enabled and self.openjarvis_base_url.strip())
+
+    @property
+    def normalized_ollama_host(self) -> str:
+        raw = self.ollama_host.strip().rstrip("/")
+        if not raw:
+            return "http://127.0.0.1:11434"
+        if "://" not in raw:
+            return f"http://{raw}"
+        return raw
 
 
 @lru_cache

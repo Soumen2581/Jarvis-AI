@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.anthropic_provider import AnthropicProvider
 from app.ai.base import LLMMessage, LLMProvider, LLMResponse
 from app.ai.openai_provider import OpenAIProvider
+from app.ai.openjarvis_provider import OpenJarvisProvider
 from app.ai.registry import (
     CRITICAL_TASKS,
     TASK_DEFAULT_TIER,
@@ -61,6 +62,7 @@ class ModelRouter:
         self._providers: dict[str, LLMProvider] = {
             "openai": OpenAIProvider(self.settings),
             "anthropic": AnthropicProvider(self.settings),
+            "openjarvis": OpenJarvisProvider(self.settings),
         }
         # Legacy tier map (defaults follow registry + settings models)
         self._tier_map: dict[str, tuple[str, str]] = {
@@ -95,6 +97,16 @@ class ModelRouter:
                     "Anthropic ready"
                     if self._providers["anthropic"].is_configured()
                     else "Set ANTHROPIC_API_KEY to enable Anthropic (optional)."
+                ),
+            ),
+            AIProviderStatus(
+                provider="openjarvis",
+                configured=self._providers["openjarvis"].is_configured(),
+                default_model=self.settings.openjarvis_default_model or "(auto-discover)",
+                message=(
+                    f"OpenJarvis enabled ({self.settings.openjarvis_base_url})"
+                    if self._providers["openjarvis"].is_configured()
+                    else "Set OPENJARVIS_ENABLED=true to enable local OpenJarvis intelligence plane."
                 ),
             ),
         ]
@@ -156,11 +168,12 @@ class ModelRouter:
             provider_name, model = self._tier_map.get(want_tier, self._tier_map["standard"])
             if provider_name not in configured:
                 provider_name = next(iter(configured))
-                model = (
-                    self.settings.openai_default_model
-                    if provider_name == "openai"
-                    else self.settings.anthropic_default_model
-                )
+                if provider_name == "openai":
+                    model = self.settings.openai_default_model
+                elif provider_name == "anthropic":
+                    model = self.settings.anthropic_default_model
+                else:
+                    model = self.settings.openjarvis_default_model
             choice = ModelChoice(
                 provider=provider_name,
                 model=model,

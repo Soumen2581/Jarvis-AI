@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Explicit wrapper for OpenJarvis (isolated Python 3.12 venv; avoids `jarvis` CLI collision).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VENV_DIR="${OPENJARVIS_VENV:-$REPO_ROOT/.envs/openjarvis}"
+JARVIS_BIN="$VENV_DIR/bin/jarvis"
+
+if [[ -f "$REPO_ROOT/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$REPO_ROOT/.env"
+  set +a
+fi
+
+if [[ ! -x "$JARVIS_BIN" ]]; then
+  cat >&2 <<EOF
+OpenJarvis is not installed in $VENV_DIR.
+Install into an isolated Python 3.12 venv (OpenJarvis requires Python >=3.11,<3.14):
+
+  uv venv --python 3.12 "$VENV_DIR"
+  uv pip install --python "$VENV_DIR/bin/python" "openjarvis[server]"
+  # Optional: uv pip install --python "$VENV_DIR/bin/python" -e "$REPO_ROOT/packages/devos-agents"
+
+Then copy config/openjarvis/config.toml.example -> config/openjarvis/config.toml
+and run: scripts/openjarvis serve
+EOF
+  exit 1
+fi
+
+export OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
+export OPENJARVIS_HOME="${OPENJARVIS_HOME:-$REPO_ROOT/config/openjarvis}"
+
+if [[ "${1:-}" == "serve" ]]; then
+  shift
+  exec "$JARVIS_BIN" serve \
+    --host "${OPENJARVIS_HOST:-127.0.0.1}" \
+    --port "${OPENJARVIS_PORT:-8000}" \
+    --engine ollama "$@"
+fi
+
+exec "$JARVIS_BIN" "$@"

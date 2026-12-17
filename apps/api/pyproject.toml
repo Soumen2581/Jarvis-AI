@@ -18,6 +18,7 @@ dependencies = [
   "openai>=1.57.0",
   "structlog>=24.4.0",
   "python-multipart>=0.0.17",
+  "psutil>=5.9.0",
 ]
 
 [project.optional-dependencies]

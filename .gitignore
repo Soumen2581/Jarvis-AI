@@ -3,6 +3,10 @@
 .env.local
 .env.*.local
 !.env.example
+.envs/
+config/openjarvis/config.toml
+config/openjarvis/mcp_servers.json
+config/voicejarvis/config.json
 
 # Python
 __pycache__/
