@@ -195,6 +195,15 @@ See [.env.example](.env.example). Notable settings:
 - DB-backed budget limits/reservations; usage on Settings → Model & Usage.
 - See [PHASE9_M4_COMPLETION_REPORT.md](docs/PHASE9_M4_COMPLETION_REPORT.md).
 
+## DevOS JARVIS Integration (OpenJarvis + Ollama + isair/jarvis + ReactBits)
+
+DevOS acts as the single application control plane over **OpenJarvis** (`:8000`, agents/MCP/traces), a single shared **Ollama** daemon (`:11434`), and an optional isolated **isair/jarvis** desktop voice process (personal/non-commercial use only).
+
+- Architecture & decisions: [docs/architecture/JARVIS_ARCHITECTURE.md](docs/architecture/JARVIS_ARCHITECTURE.md), [JARVIS_INTEGRATION_PLAN.md](docs/architecture/JARVIS_INTEGRATION_PLAN.md), [JARVIS_DECISIONS.md](docs/architecture/JARVIS_DECISIONS.md)
+- Implementation report & setup: [docs/JARVIS_IMPLEMENTATION_REPORT.md](docs/JARVIS_IMPLEMENTATION_REPORT.md)
+- Isolated CLI wrappers (no `jarvis` binary collision): `scripts/devos`, `scripts/openjarvis`, `scripts/voicejarvis`
+- All new runtime flags (`OPENJARVIS_ENABLED`, `VOICE_DAEMON_ENABLED`, `WAKE_WORD_ENABLED`, `DESKTOP_ACTIONS_ENABLED`, `AUTONOMOUS_EXECUTION_ENABLED`) default to `false`.
+
 ## Next phases
 
 5.x Quality engine + bounded repair  
