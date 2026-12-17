@@ -7,6 +7,7 @@ The browser never communicates with Hermes directly.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -21,14 +22,16 @@ from app.integrations.hermes.exceptions import (
     HermesUnavailableError,
 )
 
-_shared_hermes_clients: dict[str, httpx.AsyncClient] = {}
+_shared_hermes_clients: dict[tuple[str, int], tuple[asyncio.AbstractEventLoop | None, httpx.AsyncClient]] = {}
 
 
 async def close_shared_hermes_clients() -> None:
     """Close and clear all shared pooled httpx.AsyncClient instances."""
-    clients = list(_shared_hermes_clients.values())
+    entries = list(_shared_hermes_clients.values())
     _shared_hermes_clients.clear()
-    for client in clients:
+    for loop, client in entries:
+        if loop is not None and loop.is_closed():
+            continue
         try:
             await client.aclose()
         except RuntimeError as exc:
@@ -37,15 +40,21 @@ async def close_shared_hermes_clients() -> None:
 
 
 def _get_or_create_client(base_url: str, *, timeout: float) -> httpx.AsyncClient:
-    key = base_url.rstrip("/")
-    client = _shared_hermes_clients.get(key)
-    if client is None or client.is_closed:
+    normalized = base_url.rstrip("/")
+    try:
+        loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    key = (normalized, id(loop) if loop is not None else 0)
+    entry = _shared_hermes_clients.get(key)
+    if entry is None or entry[1].is_closed or (entry[0] is not None and entry[0].is_closed()):
         client = httpx.AsyncClient(
-            base_url=key,
+            base_url=normalized,
             timeout=httpx.Timeout(timeout, connect=10.0),
         )
-        _shared_hermes_clients[key] = client
-    return client
+        _shared_hermes_clients[key] = (loop, client)
+        return client
+    return entry[1]
 
 
 def session_key_for_conversation(conversation_id: str | None) -> str | None:

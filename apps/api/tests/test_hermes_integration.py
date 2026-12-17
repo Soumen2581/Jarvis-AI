@@ -30,25 +30,34 @@ from app.services.realtime_hub import JarvisEventHub
 from app.services.system_health import collect_runtime_health
 
 
-def test_hermes_config_requires_api_key_when_enabled() -> None:
+def test_hermes_config_requires_api_key_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HERMES_BASE_URL", raising=False)
+    monkeypatch.delenv("HERMES_API_KEY", raising=False)
+    monkeypatch.delenv("HERMES_ENABLED", raising=False)
     with pytest.raises(ValueError, match="HERMES_API_KEY"):
-        Settings(HERMES_ENABLED=True, HERMES_API_KEY=None)
+        Settings(_env_file=None, HERMES_ENABLED=True, HERMES_API_KEY=None)
 
-    cfg = Settings(HERMES_ENABLED=True, HERMES_API_KEY="test-key-123", HERMES_PORT=9999)
+    cfg = Settings(_env_file=None, HERMES_ENABLED=True, HERMES_API_KEY="test-key-123", HERMES_PORT=9999)
     assert cfg.hermes_configured is True
     assert cfg.hermes_base_url == "http://127.0.0.1:9999"
 
 
-def test_runtime_resolution_prefers_hermes_and_prevents_dual_orchestration() -> None:
-    none_cfg = Settings(HERMES_ENABLED=False, OPENJARVIS_ENABLED=False)
+def test_runtime_resolution_prefers_hermes_and_prevents_dual_orchestration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("JARVIS_AGENT_RUNTIME", raising=False)
+    monkeypatch.delenv("HERMES_ENABLED", raising=False)
+    monkeypatch.delenv("OPENJARVIS_ENABLED", raising=False)
+    none_cfg = Settings(_env_file=None, HERMES_ENABLED=False, OPENJARVIS_ENABLED=False)
     assert resolve_active_runtime_name(none_cfg) == "unavailable"
     assert isinstance(resolve_agent_runtime(none_cfg), UnavailableRuntime)
 
-    oj_cfg = Settings(HERMES_ENABLED=False, OPENJARVIS_ENABLED=True, OPENJARVIS_API_KEY="oj")
+    oj_cfg = Settings(_env_file=None, HERMES_ENABLED=False, OPENJARVIS_ENABLED=True, OPENJARVIS_API_KEY="oj")
     assert resolve_active_runtime_name(oj_cfg) == "openjarvis"
     assert isinstance(resolve_agent_runtime(oj_cfg), OpenJarvisRuntime)
 
     both_cfg = Settings(
+        _env_file=None,
         JARVIS_AGENT_RUNTIME="auto",
         HERMES_ENABLED=True,
         HERMES_API_KEY="h",
@@ -59,6 +68,7 @@ def test_runtime_resolution_prefers_hermes_and_prevents_dual_orchestration() -> 
     assert isinstance(resolve_agent_runtime(both_cfg), HermesRuntime)
 
     explicit_oj = Settings(
+        _env_file=None,
         JARVIS_AGENT_RUNTIME="openjarvis",
         HERMES_ENABLED=True,
         HERMES_API_KEY="h",
@@ -67,7 +77,7 @@ def test_runtime_resolution_prefers_hermes_and_prevents_dual_orchestration() -> 
     )
     assert resolve_active_runtime_name(explicit_oj) == "openjarvis"
 
-    missing_hermes = Settings(JARVIS_AGENT_RUNTIME="hermes", HERMES_ENABLED=False)
+    missing_hermes = Settings(_env_file=None, JARVIS_AGENT_RUNTIME="hermes", HERMES_ENABLED=False)
     assert resolve_active_runtime_name(missing_hermes) == "unavailable"
 
 
@@ -194,7 +204,7 @@ async def test_health_includes_hermes_and_active_runtime() -> None:
         base_url="http://127.0.0.1:8642",
         transport=httpx.MockTransport(ok_handler),
     ) as mock_http:
-        cfg = Settings(HERMES_ENABLED=True, HERMES_API_KEY="k")
+        cfg = Settings(_env_file=None, HERMES_ENABLED=True, HERMES_API_KEY="k")
         hc = HermesClient(base_url="http://127.0.0.1:8642", api_key="k", client=mock_http)
         health = await collect_runtime_health(
             settings=cfg,
@@ -210,6 +220,7 @@ async def test_health_includes_hermes_and_active_runtime() -> None:
 
 def test_hermes_api_routes_when_disabled() -> None:
     app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None,
         DEVOS_ENV="test",
         DEVOS_AUTH_REQUIRED=False,
         HERMES_ENABLED=False,

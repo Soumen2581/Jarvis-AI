@@ -44,7 +44,7 @@ HERMES_PORT=8642
 HERMES_API_KEY=<openssl rand -hex 32>
 HERMES_TIMEOUT_SECONDS=180
 # Optional for local DevOS MCP server:
-DEVOS_INTERNAL_TOKEN=<strong-random-token>
+DEVOS_INTERNAL_TOOL_TOKEN=<strong-random-token>
 ```
 
 > **Fail-closed:** DevOS refuses to start if `HERMES_ENABLED=true` and `HERMES_API_KEY` is blank. Never commit `.env` or print secret values.

@@ -18,7 +18,7 @@ A lightweight stdio MCP server using `mcp.server.mcpserver.MCPServer` (the `mcp 
 
 No raw database access, no credential reads, and no destructive endpoints are exposed.
 
-To enable it in Hermes, uncomment the `mcp_servers.devos` block in `.envs/hermes-home/config.yaml` and set `DEVOS_INTERNAL_TOKEN` in both DevOS and Hermes environments.
+To enable it in Hermes, uncomment the `mcp_servers.devos` block in `.envs/hermes-home/config.yaml` and set `DEVOS_INTERNAL_TOOL_TOKEN` in both DevOS and Hermes environments.
 
 ## Curated J.A.R.V.I.S. Skills (`config/hermes/skills/`)
 

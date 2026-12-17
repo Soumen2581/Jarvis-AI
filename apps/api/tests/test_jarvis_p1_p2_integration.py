@@ -338,7 +338,7 @@ async def test_p1_4_parallel_health_probes_and_shared_pool(monkeypatch):
 
     started = time.perf_counter()
     res = await collect_runtime_health(
-        settings=Settings(OPENJARVIS_ENABLED=True, OPENJARVIS_API_KEY="k")
+        settings=Settings(_env_file=None, HERMES_ENABLED=False, OPENJARVIS_ENABLED=True, OPENJARVIS_API_KEY="k")
     )
     elapsed = time.perf_counter() - started
     assert res.status == "ok"

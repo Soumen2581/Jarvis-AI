@@ -15,7 +15,7 @@
 ## Remaining Go-Live Steps (User-Gated)
 
 1. Mount the external drive and start Docker, then bring up existing PostgreSQL & Redis via `docker compose up -d` (never recreate/delete volumes).
-2. Add `HERMES_ENABLED=true`, `HERMES_API_KEY=$(openssl rand -hex 32)`, and `DEVOS_INTERNAL_TOKEN=$(openssl rand -hex 32)` to root `.env` (and optionally add `http://127.0.0.1:3100` to `API_CORS_ORIGINS`).
+2. Add `HERMES_ENABLED=true`, `HERMES_API_KEY=$(openssl rand -hex 32)`, and `DEVOS_INTERNAL_TOOL_TOKEN=$(openssl rand -hex 32)` to root `.env` (and optionally add `http://127.0.0.1:3100` to `API_CORS_ORIGINS`).
 3. Choose an inference provider:
    - **Local:** Free disk space if needed and pull a tool-calling Ollama model sized for 16 GB unified memory, then benchmark latency & KV-cache memory.
    - **Cloud (recommended for full 64K agentic context):** Set an API key (e.g., `OPENROUTER_API_KEY`) and uncomment the fallback block in `.envs/hermes-home/config.yaml`.
