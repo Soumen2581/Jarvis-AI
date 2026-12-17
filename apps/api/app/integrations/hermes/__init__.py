@@ -12,14 +12,26 @@ from app.integrations.hermes.exceptions import (
     HermesTimeoutError,
     HermesUnavailableError,
 )
+from app.integrations.hermes.specialists import (
+    CURATED_SKILL_NAMES,
+    HermesSpecialistProfile,
+    compose_run_instructions,
+    get_specialist,
+    list_specialists,
+)
 
 __all__ = [
+    "CURATED_SKILL_NAMES",
     "HermesAuthError",
     "HermesClient",
     "HermesError",
+    "HermesSpecialistProfile",
     "HermesTimeoutError",
     "HermesUnavailableError",
     "close_shared_hermes_clients",
+    "compose_run_instructions",
+    "get_specialist",
+    "list_specialists",
     "map_hermes_event",
     "publish_hermes_event",
     "session_key_for_conversation",

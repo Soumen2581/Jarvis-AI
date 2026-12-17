@@ -505,3 +505,121 @@ def test_hermes_approval_lifecycle_guard_and_audit(monkeypatch: pytest.MonkeyPat
     finally:
         app.dependency_overrides.clear()
         get_event_hub().reset()
+
+
+def test_hermes_specialists_skills_enrichment_and_delegation_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    from pathlib import Path
+
+    from app.api.v1 import jarvis_hermes as jh
+    from app.integrations.hermes import CURATED_SKILL_NAMES
+    from app.services.realtime_hub import get_event_hub
+
+    # Validate curated skill files directly
+    skills_root = Path(__file__).resolve().parents[3] / "config" / "hermes" / "skills"
+    for name in CURATED_SKILL_NAMES:
+        md = (skills_root / name / "SKILL.md").read_text(encoding="utf-8")
+        assert "## When to Use" in md, f"{name} missing '## When to Use'"
+        for line in md.splitlines():
+            if line.startswith("description:"):
+                desc = line.split(":", 1)[1].strip().strip('"\'')
+                assert len(desc) <= 60, f"{name} description too long ({len(desc)} chars)"
+
+    captured_run_body: dict[str, object] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/skills":
+            return httpx.Response(
+                200,
+                json={
+                    "object": "list",
+                    "data": [
+                        {"name": "aaa-bundled", "description": "Bundled skill", "category": "misc"},
+                        {"name": "research", "description": "Evidence-backed technical research, comparison, synthesis."},
+                    ],
+                },
+            )
+        if req.url.path == "/v1/runs" and req.method == "POST":
+            captured_run_body.update(json.loads(req.read().decode()))
+            return httpx.Response(200, json={"run_id": "run-spec-1", "status": "started"})
+        return httpx.Response(404)
+
+    mock_http = httpx.AsyncClient(base_url="http://127.0.0.1:8642", transport=httpx.MockTransport(handler))
+    fake_client = HermesClient(base_url="http://127.0.0.1:8642", api_key="k", client=mock_http)
+    monkeypatch.setattr(jh, "_require_hermes", lambda _s: fake_client)
+    monkeypatch.setattr(jh.HermesClient, "from_settings", classmethod(lambda cls, _s=None: fake_client))
+    jh._AUDIT_LOG.clear()
+    jh._RUN_META.clear()
+    get_event_hub().reset()
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None,
+        DEVOS_ENV="test",
+        DEVOS_AUTH_REQUIRED=False,
+        HERMES_ENABLED=True,
+        HERMES_API_KEY="k",
+    )
+    try:
+        client = TestClient(app)
+        spec_resp = client.get("/api/v1/jarvis/hermes/specialists")
+        assert spec_resp.status_code == 200
+        spec_body = spec_resp.json()
+        assert spec_body["count"] == 6
+        assert spec_body["shared_runtime_model"] is True
+        assert spec_body["inherits_devos_permissions"] is True
+        assert spec_body["execution_model"] == "ephemeral_delegate_task"
+        spec_ids = {s["id"] for s in spec_body["specialists"]}
+        assert spec_ids == {
+            "research",
+            "developer",
+            "system",
+            "personal-assistant",
+            "music-production",
+            "data-analysis",
+        }
+
+        sk_resp = client.get("/api/v1/jarvis/hermes/skills").json()
+        assert sk_resp["curated_count"] == 1
+        assert sk_resp["skills"][0]["name"] == "research"
+        assert sk_resp["skills"][0]["curated"] is True
+        assert sk_resp["skills"][0]["version"] == "0.2.0"
+        assert len(sk_resp["skills"][0]["tags"]) > 0
+        assert sk_resp["skills"][1]["name"] == "aaa-bundled"
+        assert sk_resp["skills"][1]["curated"] is False
+
+        bad = client.post("/api/v1/jarvis/hermes/runs", json={"input": "hi", "specialist": "unknown"})
+        assert bad.status_code == 400
+
+        ok = client.post(
+            "/api/v1/jarvis/hermes/runs",
+            json={"input": "Compare two tools", "specialist": "research"},
+        )
+        assert ok.status_code == 200
+        ok_body = ok.json()
+        assert ok_body["specialist"] == "research"
+        assert ok_body["skill"] == "research"
+        assert "Research Specialist" in str(captured_run_body.get("instructions", ""))
+        assert "Inherit DevOS permissions" in str(captured_run_body.get("instructions", ""))
+
+        # Subagent SSE event mapping
+        s_ev, s_payload, s_orb = map_hermes_event(
+            {"event": "subagent.start", "subagent_id": "sub-1", "goal": "Inspect docs", "task_count": 2, "task_index": 0}
+        )
+        assert s_ev == "agent.subagent_started"
+        assert s_orb == AssistantOrbState.REASONING
+        assert s_payload["goal"] == "Inspect docs"
+
+        c_ev, c_payload, c_orb = map_hermes_event(
+            {"event": "subagent.complete", "subagent_id": "sub-1", "status": "completed", "summary": "Done"}
+        )
+        assert c_ev == "agent.subagent_completed"
+        assert c_orb == AssistantOrbState.REASONING
+        assert c_payload["summary"] == "Done"
+
+        x_ev, _, x_orb = map_hermes_event({"event": "run.cancelled", "run_id": "r1"})
+        assert x_ev == "agent.cancelled"
+        assert x_orb == AssistantOrbState.INTERRUPTED
+    finally:
+        app.dependency_overrides.clear()
+        get_event_hub().reset()

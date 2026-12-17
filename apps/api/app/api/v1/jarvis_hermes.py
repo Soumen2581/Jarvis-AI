@@ -27,6 +27,8 @@ from app.integrations.hermes import (
     HermesError,
     HermesTimeoutError,
     HermesUnavailableError,
+    compose_run_instructions,
+    list_specialists,
     publish_hermes_event,
     session_key_for_conversation,
 )
@@ -135,6 +137,7 @@ def _load_local_curated_skills() -> list[HermesSkillSummary]:
                 name=name,
                 description=desc,
                 source="local_curated",
+                curated=True,
                 tags=tags,
                 version=version,
             )
@@ -196,31 +199,41 @@ async def hermes_skills(
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     local_skills = _load_local_curated_skills()
+    curated_by_name = {s.name: s for s in local_skills}
     if not settings.hermes_configured:
         return {
             "source": "local_curated",
             "hermes_status": "disabled" if not settings.hermes_enabled else "unconfigured",
             "count": len(local_skills),
+            "curated_count": len(local_skills),
             "skills": [s.model_dump() for s in local_skills],
         }
     client = HermesClient.from_settings(settings)
     try:
         raw = await client.list_skills()
-        normalized = [
-            HermesSkillSummary(
-                name=str(item.get("name", "unknown")),
-                description=str(item.get("description", "")),
-                source="hermes",
-                tags=list(item.get("tags", [])) if isinstance(item.get("tags"), list) else [],
-                version=str(item.get("version")) if item.get("version") else None,
-            ).model_dump()
-            for item in raw
-            if isinstance(item, dict)
-        ]
+        normalized: list[dict[str, Any]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "unknown"))
+            local = curated_by_name.get(name)
+            raw_tags = list(item.get("tags", [])) if isinstance(item.get("tags"), list) else []
+            normalized.append(
+                HermesSkillSummary(
+                    name=name,
+                    description=str(item.get("description") or (local.description if local else "")),
+                    source="hermes",
+                    curated=local is not None,
+                    tags=raw_tags or (local.tags if local else []),
+                    version=(str(item.get("version")) if item.get("version") else (local.version if local else None)),
+                ).model_dump()
+            )
+        normalized.sort(key=lambda s: (0 if s["curated"] else 1, s["name"]))
         return {
             "source": "hermes",
             "hermes_status": "ok",
             "count": len(normalized),
+            "curated_count": sum(1 for s in normalized if s["curated"]),
             "skills": normalized,
         }
     except HermesError as exc:
@@ -229,8 +242,22 @@ async def hermes_skills(
             "hermes_status": "offline",
             "detail": str(exc),
             "count": len(local_skills),
+            "curated_count": len(local_skills),
             "skills": [s.model_dump() for s in local_skills],
         }
+
+
+@router.get("/specialists")
+async def hermes_specialists() -> dict[str, Any]:
+    """Return the six scoped specialist workflow profiles backed by native Hermes delegation."""
+    profiles = list_specialists()
+    return {
+        "execution_model": "ephemeral_delegate_task",
+        "shared_runtime_model": True,
+        "inherits_devos_permissions": True,
+        "count": len(profiles),
+        "specialists": [p.model_dump() for p in profiles],
+    }
 
 
 @router.get("/toolsets")
@@ -261,24 +288,40 @@ async def create_hermes_run(
     _rate: None = Depends(enforce_jarvis_rate_limit),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
+    try:
+        composed_instructions, resolved_specialist, resolved_skill = compose_run_instructions(
+            skill=payload.skill,
+            specialist=payload.specialist,
+            base_instructions=payload.instructions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     client = _require_hermes(settings)
     hub = get_event_hub()
     actor = str(principal.user_id) if principal.user_id else principal.role
-    hub.set_orb_state(AssistantOrbState.PROCESSING, detail="hermes · starting run")
+    specialist_id = resolved_specialist.id if resolved_specialist else None
+    detail_label = " · ".join(p for p in ("hermes", specialist_id, resolved_skill, "starting run") if p)
+    hub.set_orb_state(AssistantOrbState.PROCESSING, detail=detail_label[:160])
     try:
         result = await client.create_run(
             user_input=payload.input,
             model=payload.model or (settings.hermes_default_model or None),
             session_id=payload.session_id,
             session_key=session_key_for_conversation(payload.conversation_id),
-            instructions=payload.instructions,
+            instructions=composed_instructions,
             idempotency_key=payload.idempotency_key,
         )
         run_id = str(result.get("run_id") or result.get("id") or "")
         if run_id:
             if len(_RUN_META) > 500:
                 _RUN_META.clear()
-            _RUN_META[run_id] = {"user": actor, "conversation_id": payload.conversation_id}
+            _RUN_META[run_id] = {
+                "user": actor,
+                "conversation_id": payload.conversation_id,
+                "skill": resolved_skill,
+                "specialist": specialist_id,
+            }
+        run_detail_parts = [p for p in (f"specialist={specialist_id}" if specialist_id else None, f"skill={resolved_skill}" if resolved_skill else None) if p]
         _record_audit(
             action="run.created",
             run_id=run_id or None,
@@ -286,11 +329,22 @@ async def create_hermes_run(
             execution_outcome=str(result.get("status") or "started"),
             user=actor,
             conversation_id=payload.conversation_id,
+            detail=" ".join(run_detail_parts) or None,
         )
         hub.publish(
             "agent.started",
-            {"runtime": "hermes", "run_id": run_id, "conversation_id": payload.conversation_id},
+            {
+                "runtime": "hermes",
+                "run_id": run_id,
+                "conversation_id": payload.conversation_id,
+                "skill": resolved_skill,
+                "specialist": specialist_id,
+            },
         )
+        if resolved_skill is not None:
+            result = {**result, "skill": resolved_skill}
+        if specialist_id is not None:
+            result = {**result, "specialist": specialist_id}
         return result
     except HermesError as exc:
         _record_audit(
@@ -340,13 +394,21 @@ async def stream_hermes_run_events(
                 if mapped_name in {
                     "agent.tool_started",
                     "agent.tool_completed",
+                    "agent.subagent_started",
+                    "agent.subagent_completed",
                     "agent.approval_required",
                     "agent.completed",
                     "agent.error",
                     "agent.cancelled",
                 }:
                     tool_nm = mapped_payload.get("tool") or mapped_payload.get("tool_name")
-                    req_id = mapped_payload.get("request_id") or mapped_payload.get("approval_id")
+                    if mapped_name in {"agent.subagent_started", "agent.subagent_completed"} and not tool_nm:
+                        tool_nm = "delegate_task"
+                    req_id = (
+                        mapped_payload.get("request_id")
+                        or mapped_payload.get("approval_id")
+                        or mapped_payload.get("subagent_id")
+                    )
                     _record_audit(
                         action=mapped_name,
                         run_id=run_id,
@@ -356,11 +418,17 @@ async def stream_hermes_run_events(
                         execution_outcome=(
                             "waiting_approval"
                             if mapped_name == "agent.approval_required"
-                            else mapped_name.replace("agent.", "")
+                            else str(mapped_payload.get("status") or mapped_name.replace("agent.", ""))
                         ),
                         tool_name=str(tool_nm) if tool_nm else None,
                         approval_identity=str(req_id) if req_id else None,
-                        detail=str(mapped_payload.get("error") or mapped_payload.get("command") or "") or None,
+                        detail=str(
+                            mapped_payload.get("error")
+                            or mapped_payload.get("command")
+                            or mapped_payload.get("goal")
+                            or ""
+                        )
+                        or None,
                     )
                 if mapped_name in {"agent.completed", "agent.error", "agent.cancelled"}:
                     terminal = True

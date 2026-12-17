@@ -21,6 +21,7 @@ _HERMES_EVENT_MAP: dict[str, tuple[str, AssistantOrbState | None]] = {
     "run.steered": ("agent.steered", AssistantOrbState.REASONING),
     "run.stopping": ("agent.stopping", AssistantOrbState.INTERRUPTED),
     "run.interrupted": ("agent.cancelled", AssistantOrbState.INTERRUPTED),
+    "run.cancelled": ("agent.cancelled", AssistantOrbState.INTERRUPTED),
     "run.completed": ("agent.completed", AssistantOrbState.IDLE),
     "run.failed": ("agent.error", AssistantOrbState.ERROR),
     "run.error": ("agent.error", AssistantOrbState.ERROR),
@@ -63,7 +64,7 @@ def publish_hermes_event(
     if orb_state is not None:
         detail_parts = [
             str(payload.get(k))
-            for k in ("tool", "tool_name", "agent_id", "subagent", "skill", "run_id")
+            for k in ("tool", "tool_name", "specialist", "skill", "subagent_id", "agent_id", "subagent", "run_id")
             if payload.get(k)
         ]
         detail = f"hermes · {' · '.join(detail_parts[:2])}" if detail_parts else f"hermes · {sse_name}"

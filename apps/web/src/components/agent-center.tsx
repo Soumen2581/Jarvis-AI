@@ -6,6 +6,7 @@ import {
   api,
   type AgentDefinition,
   type HermesSkillsResponse,
+  type HermesSpecialistsResponse,
   type HermesStatus,
   type JarvisAgentsCatalog,
   type JarvisTracesResponse,
@@ -21,10 +22,43 @@ import { Input } from "@/components/ui/input";
 function agentEventTone(name: string): string {
   if (name.includes("error") || name.includes("security_block")) return "text-rose-300";
   if (name.includes("cancelled")) return "text-amber-300";
+  if (name.includes("subagent_")) return "text-cyan-300";
   if (name.includes("tool_") || name.includes("trace_")) return "text-violet-300";
   if (name.includes("completed")) return "text-emerald-300";
   return "text-sky-300";
 }
+
+type HermesSubtask = {
+  id: string;
+  goal: string;
+  status: string;
+  taskIndex?: number;
+  taskCount?: number;
+  model?: string;
+  toolCount?: number;
+  durationSeconds?: number;
+  summary?: string;
+};
+
+type HermesEventPayload = {
+  run_id?: string;
+  tool?: string;
+  tool_name?: string;
+  preview?: string;
+  error?: string | boolean;
+  skill?: string;
+  specialist?: string;
+  subagent_id?: string;
+  delegation_id?: string;
+  goal?: string;
+  status?: string;
+  task_index?: number;
+  task_count?: number;
+  model?: string;
+  tool_count?: number;
+  duration_seconds?: number;
+  summary?: string;
+};
 
 export function AgentCenter({
   initialCatalog,
@@ -56,10 +90,20 @@ export function AgentCenter({
 
   const [hermesStatus, setHermesStatus] = useState<HermesStatus | null>(null);
   const [hermesSkills, setHermesSkills] = useState<HermesSkillsResponse | null>(null);
+  const [hermesSpecialists, setHermesSpecialists] = useState<HermesSpecialistsResponse | null>(null);
+  const [selectedSkill, setSelectedSkill] = useState<string>("");
+  const [selectedSpecialist, setSelectedSpecialist] = useState<string>("");
+  const [showAllSkills, setShowAllSkills] = useState(false);
   const [hermesPrompt, setHermesPrompt] = useState("");
   const [hermesRunId, setHermesRunId] = useState<string | null>(null);
   const [hermesRunState, setHermesRunState] = useState<string | null>(null);
   const [hermesRunError, setHermesRunError] = useState<string | null>(null);
+  const [hermesRunErrors, setHermesRunErrors] = useState<string[]>([]);
+  const [activeSkill, setActiveSkill] = useState<string | null>(null);
+  const [activeSpecialist, setActiveSpecialist] = useState<string | null>(null);
+  const [activeTool, setActiveTool] = useState<{ name: string; preview?: string } | null>(null);
+  const [activeSubtasks, setActiveSubtasks] = useState<HermesSubtask[]>([]);
+  const [completedSubtasks, setCompletedSubtasks] = useState<HermesSubtask[]>([]);
   const [hermesBusy, setHermesBusy] = useState(false);
   const runStreamRef = useRef<EventSource | null>(null);
 
@@ -75,22 +119,93 @@ export function AgentCenter({
       closeRunStream();
       const es = new EventSource(api.jarvis.hermes.runEventsUrl(runId), { withCredentials: true });
       runStreamRef.current = es;
-      const update = (label: string, terminal = false): EventListener => (ev) => {
-        setHermesRunState(label);
-        if (label === "error") {
-          try {
-            const parsed = JSON.parse((ev as MessageEvent<string>).data) as { error?: string };
-            if (parsed.error) setHermesRunError(parsed.error);
-          } catch {
-            // ignore
-          }
+      const parse = (ev: Event): HermesEventPayload => {
+        try {
+          return JSON.parse((ev as MessageEvent<string>).data) as HermesEventPayload;
+        } catch {
+          return {};
         }
-        if (terminal) closeRunStream();
+      };
+      const pushError = (msg: string) => {
+        setHermesRunError(msg);
+        setHermesRunErrors((prev) => [msg, ...prev].slice(0, 10));
+      };
+      const update = (label: string, terminal = false): EventListener => (ev) => {
+        const parsed = parse(ev);
+        setHermesRunState(label);
+        if (parsed.skill) setActiveSkill(parsed.skill);
+        if (parsed.specialist) setActiveSpecialist(parsed.specialist);
+        if (label === "error") {
+          const msg = typeof parsed.error === "string" && parsed.error ? parsed.error : "Hermes run failed.";
+          pushError(msg);
+        }
+        if (terminal) {
+          setActiveTool(null);
+          closeRunStream();
+        }
       };
       es.addEventListener("agent.queued", update("queued"));
       es.addEventListener("agent.started", update("running"));
-      es.addEventListener("agent.tool_started", update("executing tool"));
-      es.addEventListener("agent.tool_completed", update("running"));
+      es.addEventListener("agent.tool_started", (ev) => {
+        const parsed = parse(ev);
+        const toolName = parsed.tool ?? parsed.tool_name ?? "tool";
+        setHermesRunState("executing tool");
+        setActiveTool({ name: toolName, preview: parsed.preview });
+        if (parsed.skill) {
+          setActiveSkill(parsed.skill);
+        } else if (toolName === "skill_view" && parsed.preview) {
+          const m = parsed.preview.match(/([a-z0-9]+(?:-[a-z0-9]+)+)/i);
+          if (m?.[1]) setActiveSkill(m[1]);
+        }
+      });
+      es.addEventListener("agent.tool_completed", (ev) => {
+        const parsed = parse(ev);
+        const toolName = parsed.tool ?? parsed.tool_name ?? "tool";
+        setActiveTool(null);
+        setHermesRunState("running");
+        if (parsed.error) {
+          pushError(`Tool ${toolName} failed${parsed.preview ? `: ${parsed.preview}` : ""}`);
+        }
+      });
+      es.addEventListener("agent.subagent_started", (ev) => {
+        const parsed = parse(ev);
+        const id = parsed.subagent_id ?? parsed.delegation_id ?? `sub-${parsed.task_index ?? 0}`;
+        const subtask: HermesSubtask = {
+          id,
+          goal: parsed.goal ?? parsed.preview ?? "Delegated subtask",
+          status: parsed.status ?? "running",
+          taskIndex: parsed.task_index,
+          taskCount: parsed.task_count,
+          model: parsed.model,
+        };
+        setHermesRunState("delegating");
+        setActiveSubtasks((prev) => [subtask, ...prev.filter((s) => s.id !== id)]);
+      });
+      es.addEventListener("agent.subagent_completed", (ev) => {
+        const parsed = parse(ev);
+        const id = parsed.subagent_id ?? parsed.delegation_id ?? `sub-${parsed.task_index ?? 0}`;
+        const status = parsed.status ?? "completed";
+        const done: HermesSubtask = {
+          id,
+          goal: parsed.goal ?? parsed.preview ?? "Delegated subtask",
+          status,
+          taskIndex: parsed.task_index,
+          taskCount: parsed.task_count,
+          model: parsed.model,
+          toolCount: parsed.tool_count,
+          durationSeconds: parsed.duration_seconds,
+          summary: parsed.summary,
+        };
+        setActiveSubtasks((prev) => {
+          const next = prev.filter((s) => s.id !== id);
+          if (next.length === 0) setHermesRunState("running");
+          return next;
+        });
+        setCompletedSubtasks((prev) => [done, ...prev.filter((s) => s.id !== id)]);
+        if (status === "error" || status === "failed" || status === "interrupted") {
+          pushError(`Subtask ${id} ${status}: ${done.goal}`);
+        }
+      });
       es.addEventListener("agent.approval_required", update("awaiting approval"));
       es.addEventListener("agent.approval_responded", update("resumed"));
       es.addEventListener("agent.stopping", update("stopping"));
@@ -105,12 +220,14 @@ export function AgentCenter({
   );
 
   const loadHermes = useCallback(async () => {
-    const [st, sk] = await Promise.allSettled([
+    const [st, sk, sp] = await Promise.allSettled([
       api.jarvis.hermes.status(),
       api.jarvis.hermes.skills(),
+      api.jarvis.hermes.specialists(),
     ]);
     if (st.status === "fulfilled") setHermesStatus(st.value);
     if (sk.status === "fulfilled") setHermesSkills(sk.value);
+    if (sp.status === "fulfilled") setHermesSpecialists(sp.value);
   }, []);
 
   useEffect(() => {
@@ -192,15 +309,27 @@ export function AgentCenter({
     if (!hermesPrompt.trim() || !hermesOnline) return;
     setHermesBusy(true);
     setHermesRunError(null);
+    setHermesRunErrors([]);
+    setActiveTool(null);
+    setActiveSubtasks([]);
+    setCompletedSubtasks([]);
     try {
-      const res = await api.jarvis.hermes.createRun({ input: hermesPrompt.trim() });
+      const res = await api.jarvis.hermes.createRun({
+        input: hermesPrompt.trim(),
+        ...(selectedSkill ? { skill: selectedSkill } : {}),
+        ...(selectedSpecialist ? { specialist: selectedSpecialist } : {}),
+      });
       const id = String(res.run_id ?? res.id ?? "");
       setHermesRunId(id || null);
       setHermesRunState(String(res.status ?? "queued"));
+      setActiveSkill(res.skill ?? (selectedSkill || null));
+      setActiveSpecialist(res.specialist ?? (selectedSpecialist || null));
       setHermesPrompt("");
       if (id) attachRunStream(id);
     } catch (err) {
-      setHermesRunError(err instanceof Error ? err.message : "Hermes run failed");
+      const msg = err instanceof Error ? err.message : "Hermes run failed";
+      setHermesRunError(msg);
+      setHermesRunErrors((prev) => [msg, ...prev].slice(0, 10));
     } finally {
       setHermesBusy(false);
     }
@@ -381,62 +510,297 @@ export function AgentCenter({
             </div>
           ) : null}
 
-          <form onSubmit={handleHermesRun} className="flex flex-wrap items-center gap-2">
-            <Input
-              value={hermesPrompt}
-              onChange={(e) => setHermesPrompt(e.target.value)}
-              placeholder={
-                hermesOnline
-                  ? "Submit an autonomous task to Hermes Agent..."
-                  : "Enable and start Hermes (./scripts/hermes start) to submit runs"
-              }
-              disabled={!hermesOnline || hermesBusy}
-              className="min-w-[240px] flex-1"
-            />
-            <Button type="submit" disabled={!hermesOnline || hermesBusy || !hermesPrompt.trim()}>
-              <Send className="h-3.5 w-3.5" /> {hermesBusy ? "Starting..." : "Run in Hermes"}
-            </Button>
-            {hermesRunId ? (
-              <Button type="button" variant="danger" onClick={() => void handleHermesStop()}>
-                <Square className="h-3 w-3" /> Stop ({hermesRunState ?? "active"})
+          <form onSubmit={handleHermesRun} className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1.5 text-slate-400">
+                <span className="font-mono text-[10px] uppercase tracking-wider">Skill</span>
+                <select
+                  value={selectedSkill}
+                  onChange={(e) => setSelectedSkill(e.target.value)}
+                  disabled={!hermesOnline || hermesBusy}
+                  className="rounded-md border border-slate-400/20 bg-slate-950/80 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-sky-400/50 focus:outline-none"
+                >
+                  <option value="">Auto (Hermes selects)</option>
+                  {(hermesSkills?.skills ?? [])
+                    .filter((s) => s.curated)
+                    .map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5 text-slate-400">
+                <span className="font-mono text-[10px] uppercase tracking-wider">Specialist</span>
+                <select
+                  value={selectedSpecialist}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSelectedSpecialist(next);
+                    const matched = hermesSpecialists?.specialists.find((sp) => sp.id === next);
+                    if (matched && !selectedSkill) setSelectedSkill(matched.skill);
+                  }}
+                  disabled={!hermesOnline || hermesBusy}
+                  className="rounded-md border border-slate-400/20 bg-slate-950/80 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-sky-400/50 focus:outline-none"
+                >
+                  <option value="">Auto (Main assistant)</option>
+                  {(hermesSpecialists?.specialists ?? []).map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {selectedSkill || selectedSpecialist ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSkill("");
+                    setSelectedSpecialist("");
+                  }}
+                  className="font-mono text-[10px] text-slate-400 underline hover:text-slate-200"
+                >
+                  reset
+                </button>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={hermesPrompt}
+                onChange={(e) => setHermesPrompt(e.target.value)}
+                placeholder={
+                  hermesOnline
+                    ? "Submit an autonomous task to Hermes Agent..."
+                    : "Enable and start Hermes (./scripts/hermes start) to submit runs"
+                }
+                disabled={!hermesOnline || hermesBusy}
+                className="min-w-[240px] flex-1"
+              />
+              <Button type="submit" disabled={!hermesOnline || hermesBusy || !hermesPrompt.trim()}>
+                <Send className="h-3.5 w-3.5" /> {hermesBusy ? "Starting..." : "Run in Hermes"}
               </Button>
-            ) : null}
+              {hermesRunId ? (
+                <Button type="button" variant="danger" onClick={() => void handleHermesStop()}>
+                  <Square className="h-3 w-3" /> Stop ({hermesRunState ?? "active"})
+                </Button>
+              ) : null}
+            </div>
           </form>
 
-          {hermesRunError ? (
-            <p className="text-xs text-rose-300">{hermesRunError}</p>
-          ) : hermesRunId ? (
-            <p className="font-mono text-[11px] text-sky-300">
-              Latest run: {hermesRunId} · status: {hermesRunState ?? "queued"}
-            </p>
+          {/* Live Execution & Delegation Status (driven by real Hermes SSE events) */}
+          <div className="grid gap-2 rounded-xl border border-[#8295A8]/16 bg-[#080F19]/80 p-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8295A8]">Selected Skill</p>
+              <p className="mt-0.5 truncate font-mono text-xs text-[#EAF6FF]">
+                {activeSkill ?? (selectedSkill || "auto")}
+              </p>
+            </div>
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8295A8]">Active Specialist</p>
+              <p className="mt-0.5 truncate font-mono text-xs text-[#EAF6FF]">
+                {activeSpecialist ?? (selectedSpecialist || "main assistant")}
+              </p>
+            </div>
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8295A8]">Current Execution</p>
+              <p className="mt-0.5 truncate font-mono text-xs text-sky-300">
+                {hermesRunId
+                  ? `${hermesRunState ?? "queued"}${activeTool ? ` · ${activeTool.name}` : ""}`
+                  : "idle"}
+              </p>
+              {hermesRunId ? (
+                <p className="truncate font-mono text-[10px] text-slate-500">{hermesRunId}</p>
+              ) : null}
+            </div>
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#8295A8]">Delegation Progress</p>
+              <p className="mt-0.5 font-mono text-xs text-cyan-300">
+                {activeSubtasks.length} active · {completedSubtasks.length} completed
+              </p>
+            </div>
+          </div>
+
+          {activeSubtasks.length > 0 || completedSubtasks.length > 0 ? (
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="rounded-lg border border-cyan-400/20 bg-cyan-950/15 p-3">
+                <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-cyan-300">
+                  Active Subtasks ({activeSubtasks.length})
+                </p>
+                {activeSubtasks.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">No active delegated subtasks.</p>
+                ) : (
+                  <ul className="space-y-1.5 text-xs">
+                    {activeSubtasks.map((st) => (
+                      <li key={st.id} className="rounded border border-cyan-400/15 bg-slate-950/60 px-2.5 py-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-[11px] text-cyan-200">{st.id}</span>
+                          <Badge variant="info">
+                            {st.taskIndex != null && st.taskCount != null
+                              ? `${st.taskIndex + 1}/${st.taskCount}`
+                              : st.status}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-300">{st.goal}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="rounded-lg border border-emerald-400/20 bg-emerald-950/15 p-3">
+                <p className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-emerald-300">
+                  Completed Subtasks ({completedSubtasks.length})
+                </p>
+                {completedSubtasks.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">No completed subtasks yet.</p>
+                ) : (
+                  <ul className="space-y-1.5 text-xs">
+                    {completedSubtasks.map((st) => (
+                      <li key={st.id} className="rounded border border-emerald-400/15 bg-slate-950/60 px-2.5 py-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-[11px] text-emerald-200">{st.id}</span>
+                          <Badge
+                            variant={
+                              st.status === "error" || st.status === "failed"
+                                ? "danger"
+                                : st.status === "interrupted"
+                                  ? "warning"
+                                  : "success"
+                            }
+                          >
+                            {st.status}
+                            {st.durationSeconds != null ? ` · ${st.durationSeconds.toFixed(1)}s` : ""}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-300">{st.summary ?? st.goal}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {hermesRunError || hermesRunErrors.length > 0 ? (
+            <div className="rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-rose-300">
+                Errors ({hermesRunErrors.length || 1})
+              </p>
+              <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
+                {(hermesRunErrors.length > 0 ? hermesRunErrors : [hermesRunError!]).map((msg, idx) => (
+                  <li key={`${idx}-${msg}`} className="break-words">
+                    {msg}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {/* Scoped Specialist Workflows (ephemeral delegate_task, shared model) */}
+          {hermesSpecialists && hermesSpecialists.specialists.length > 0 ? (
+            <div>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8295A8]">
+                  Specialist Workflows ({hermesSpecialists.count})
+                </p>
+                <span className="font-mono text-[10px] text-[#8295A8]">
+                  Native ephemeral delegate_task · shared runtime model · inherits DevOS permissions
+                </span>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {hermesSpecialists.specialists.map((sp) => {
+                  const chosen = selectedSpecialist === sp.id || activeSpecialist === sp.id;
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => {
+                        if (selectedSpecialist === sp.id) {
+                          setSelectedSpecialist("");
+                        } else {
+                          setSelectedSpecialist(sp.id);
+                          setSelectedSkill(sp.skill);
+                        }
+                      }}
+                      className={`rounded-lg border px-3 py-2 text-left transition ${
+                        chosen
+                          ? "border-cyan-400/55 bg-cyan-950/25"
+                          : "border-[#8295A8]/16 bg-[#0C1420]/75 hover:border-slate-400/35"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-mono text-xs text-[#EAF6FF]">{sp.name}</span>
+                        <Badge
+                          variant={
+                            sp.mode === "read-only"
+                              ? "info"
+                              : sp.mode === "approval-gated"
+                                ? "warning"
+                                : "muted"
+                          }
+                        >
+                          {sp.mode}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] text-[#8295A8]">{sp.description}</p>
+                      <p className="mt-1.5 font-mono text-[10px] text-slate-400">skill: {sp.skill}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           ) : null}
 
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
               <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8295A8]">
-                J.A.R.V.I.S. Skills ({hermesSkills?.count ?? 0})
+                J.A.R.V.I.S. Curated Skills ({hermesSkills?.curated_count ?? 0} of {hermesSkills?.count ?? 0})
               </p>
-              <span className="font-mono text-[10px] text-[#8295A8]">
-                Source: {hermesSkills?.source ?? "loading"}
-              </span>
+              <div className="flex items-center gap-2">
+                {(hermesSkills?.count ?? 0) > (hermesSkills?.curated_count ?? 0) ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllSkills((v) => !v)}
+                    className="font-mono text-[10px] text-sky-300 underline hover:text-sky-200"
+                  >
+                    {showAllSkills ? "curated only" : `show all ${hermesSkills?.count}`}
+                  </button>
+                ) : null}
+                <span className="font-mono text-[10px] text-[#8295A8]">
+                  Source: {hermesSkills?.source ?? "loading"}
+                </span>
+              </div>
             </div>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {(hermesSkills?.skills ?? []).slice(0, 12).map((sk) => (
-                <div
-                  key={sk.name}
-                  className="rounded-lg border border-[#8295A8]/16 bg-[#0C1420]/75 px-3 py-2"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-xs text-[#EAF6FF]">{sk.name}</span>
-                    {sk.version ? (
-                      <span className="font-mono text-[10px] text-[#8295A8]">v{sk.version}</span>
-                    ) : null}
-                  </div>
-                  {sk.description ? (
-                    <p className="mt-1 line-clamp-2 text-[11px] text-[#8295A8]">{sk.description}</p>
-                  ) : null}
-                </div>
-              ))}
+              {(hermesSkills?.skills ?? [])
+                .filter((sk) => showAllSkills || sk.curated)
+                .map((sk) => {
+                  const chosen = selectedSkill === sk.name || activeSkill === sk.name;
+                  return (
+                    <button
+                      key={sk.name}
+                      type="button"
+                      onClick={() => setSelectedSkill((prev) => (prev === sk.name ? "" : sk.name))}
+                      className={`rounded-lg border px-3 py-2 text-left transition ${
+                        chosen
+                          ? "border-sky-400/55 bg-sky-950/25"
+                          : "border-[#8295A8]/16 bg-[#0C1420]/75 hover:border-slate-400/35"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-mono text-xs text-[#EAF6FF]">{sk.name}</span>
+                        <div className="flex items-center gap-1">
+                          {sk.curated ? <Badge variant="info">curated</Badge> : null}
+                          {sk.version ? (
+                            <span className="font-mono text-[10px] text-[#8295A8]">v{sk.version}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                      {sk.description ? (
+                        <p className="mt-1 line-clamp-2 text-[11px] text-[#8295A8]">{sk.description}</p>
+                      ) : null}
+                    </button>
+                  );
+                })}
             </div>
           </div>
         </CardBody>
@@ -574,7 +938,7 @@ export function AgentCenter({
         <Card>
           <CardHeader
             title="Live Agent Activity"
-            description="Relayed from OpenJarvis WebSocket over SSE."
+            description="Relayed from Hermes & DevOS runtime over SSE."
             action={
               <Badge variant={connected ? "success" : "muted"}>
                 {connected ? "Live" : "Offline"}

@@ -42,6 +42,17 @@ agent:
   max_turns: 25
   gateway_timeout: 300
 
+delegation:
+  # Single shared runtime model (never spawn permanent per-specialist model instances).
+  # Bounded concurrency/depth for 16 GB Apple Silicon safety; strict permission inheritance.
+  max_concurrent_children: 3
+  max_spawn_depth: 1
+  max_iterations: 12
+  orchestrator_enabled: false
+  subagent_auto_approve: false
+  inherit_mcp_toolsets: true
+  child_timeout_seconds: 180
+
 terminal:
   backend: "local"
   cwd: "."

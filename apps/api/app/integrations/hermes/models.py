@@ -14,6 +14,8 @@ class HermesRunRequest(BaseModel):
     conversation_id: str | None = Field(default=None, max_length=128)
     session_id: str | None = Field(default=None, max_length=128)
     model: str | None = Field(default=None, max_length=160)
+    skill: str | None = Field(default=None, max_length=128)
+    specialist: str | None = Field(default=None, max_length=64)
     instructions: str | None = Field(default=None, max_length=8_000)
     idempotency_key: str | None = Field(default=None, max_length=255)
 
@@ -40,6 +42,7 @@ class HermesSkillSummary(BaseModel):
     name: str
     description: str = ""
     source: Literal["hermes", "local_curated"] = "hermes"
+    curated: bool = False
     tags: list[str] = Field(default_factory=list)
     version: str | None = None
 

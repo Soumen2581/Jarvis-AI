@@ -1051,11 +1051,14 @@ export const api = {
     hermes: {
       status: () => request<HermesStatus>("/api/v1/jarvis/hermes/status"),
       skills: () => request<HermesSkillsResponse>("/api/v1/jarvis/hermes/skills"),
+      specialists: () => request<HermesSpecialistsResponse>("/api/v1/jarvis/hermes/specialists"),
       createRun: (payload: {
         input: string;
         conversation_id?: string;
         model?: string;
-        toolsets?: string[];
+        skill?: string;
+        specialist?: string;
+        instructions?: string;
         idempotency_key?: string;
       }) =>
         request<HermesRunResponse>("/api/v1/jarvis/hermes/runs", {
@@ -1174,6 +1177,7 @@ export type HermesSkill = {
   name: string;
   description: string;
   source: string;
+  curated?: boolean;
   tags: string[];
   version?: string | null;
 };
@@ -1182,14 +1186,38 @@ export type HermesSkillsResponse = {
   source: "hermes" | "local_curated" | string;
   hermes_status: string;
   count: number;
+  curated_count?: number;
   skills: HermesSkill[];
   detail?: string | null;
+};
+
+export type HermesSpecialist = {
+  id: string;
+  name: string;
+  description: string;
+  skill: string;
+  mode: "read-only" | "approval-gated" | "advisory" | string;
+  recommended_tools: string[];
+  blocked_actions: string[];
+  delegation_guidance: string;
+  inherits_devos_permissions: boolean;
+  execution_model: string;
+};
+
+export type HermesSpecialistsResponse = {
+  execution_model: string;
+  shared_runtime_model: boolean;
+  inherits_devos_permissions: boolean;
+  count: number;
+  specialists: HermesSpecialist[];
 };
 
 export type HermesRunResponse = {
   run_id?: string;
   id?: string;
   status?: string;
+  skill?: string | null;
+  specialist?: string | null;
   [key: string]: unknown;
 };
 
