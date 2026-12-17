@@ -14,9 +14,12 @@ dependencies = [
   "alembic>=1.14.0",
   "redis>=5.2.0",
   "httpx>=0.28.0",
+  "cryptography>=43.0.0",
   "openai>=1.57.0",
   "structlog>=24.4.0",
   "python-multipart>=0.0.17",
+  "psutil>=5.9.0",
+  "websockets>=13.0",
 ]
 
 [project.optional-dependencies]

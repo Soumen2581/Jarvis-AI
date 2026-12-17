@@ -34,6 +34,7 @@ class TaskPriority(StrEnum):
 
 
 class MemoryCategory(StrEnum):
+    # Legacy Phase 1–3 categories (kept for compatibility)
     ARCHITECTURE = "architecture"
     CONVENTION = "convention"
     DEPENDENCY = "dependency"
@@ -42,11 +43,36 @@ class MemoryCategory(StrEnum):
     FAILURE = "failure"
     INSTRUCTION = "instruction"
     OTHER = "other"
+    # Phase 5 personal / project intelligence categories
+    PERSONAL_PREFERENCE = "personal_preference"
+    DEVELOPMENT_PREFERENCE = "development_preference"
+    PROJECT_ARCHITECTURE = "project_architecture"
+    PROJECT_DECISION = "project_decision"
+    PROJECT_HISTORY = "project_history"
+    TECHNICAL_KNOWLEDGE = "technical_knowledge"
+    WORKFLOW = "workflow"
+    OUTSTANDING_TASK = "outstanding_task"
+    KNOWN_ISSUE = "known_issue"
 
 
 class MemoryScope(StrEnum):
     PROJECT = "project"
     GLOBAL = "global"
+
+
+class MemoryStatus(StrEnum):
+    CANDIDATE = "candidate"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    ARCHIVED = "archived"
+    SUPERSEDED = "superseded"
+
+
+class MemoryVerification(StrEnum):
+    UNVERIFIED = "unverified"
+    USER_CONFIRMED = "user_confirmed"
+    SYSTEM_DERIVED = "system_derived"
+    CONFLICTING = "conflicting"
 
 
 class IndexRunStatus(StrEnum):

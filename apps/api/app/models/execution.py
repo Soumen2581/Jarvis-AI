@@ -33,6 +33,12 @@ class ExecutionSession(Base):
         nullable=False,
         index=True,
     )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     request_text: Mapped[str] = mapped_column(Text, nullable=False)
     mode: Mapped[str] = mapped_column(
         String(32),

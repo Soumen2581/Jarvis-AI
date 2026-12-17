@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import AuthPrincipal, require_operator
 from app.db.session import get_db
 from app.interfaces.tools import ToolInvocation, ToolResult
 from app.services.tool_executor import get_tool_executor
@@ -36,8 +37,13 @@ async def get_tool_by_id(tool_id: str) -> ToolDefinition:
 async def invoke_tool(
     payload: ToolInvokeRequest,
     db: AsyncSession = Depends(get_db),
+    principal: AuthPrincipal = Depends(require_operator),
 ) -> ToolResult:
-    """Invoke a registered tool. Defaults to dry_run=True; never fabricates success."""
+    """Invoke a registered tool. Defaults to dry_run=True; never fabricates success.
+
+    Non-dry-run filesystem / git / sandbox tools require an authenticated operator.
+    """
+    del principal
     executor = get_tool_executor(db)
     return await executor.invoke(
         ToolInvocation(

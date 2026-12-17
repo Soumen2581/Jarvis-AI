@@ -1,0 +1,4 @@
+{
+  "_comment": "Central MCP server registry owned solely by OpenJarvis. Copy to mcp_servers.json (gitignored). Do not duplicate MCP servers in DevOS or isair/jarvis.",
+  "servers": []
+}

@@ -1,4 +1,6 @@
-import { Card, CardBody } from "@/components/ui/card";
+"use client";
+
+import SpotlightCard from "@/components/reactbits/SpotlightCard";
 
 export function StatCard({
   label,
@@ -10,14 +12,18 @@ export function StatCard({
   hint?: string;
 }) {
   return (
-    <Card>
-      <CardBody className="space-y-1">
-        <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
+    <SpotlightCard
+      theme="dark"
+      spotlightColor="rgba(56, 189, 248, 0.14)"
+      className="rounded-xl border border-slate-400/15 bg-[#0b1222]/80 p-5 backdrop-blur-md"
+    >
+      <div className="space-y-1.5">
+        <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400">
           {label}
         </p>
-        <p className="font-display text-2xl tabular-nums text-slate-950">{value}</p>
-        {hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
-      </CardBody>
-    </Card>
+        <p className="font-display text-3xl tabular-nums text-slate-50">{value}</p>
+        {hint ? <p className="text-xs text-slate-400">{hint}</p> : null}
+      </div>
+    </SpotlightCard>
   );
 }

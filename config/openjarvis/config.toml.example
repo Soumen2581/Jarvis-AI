@@ -1,0 +1,36 @@
+# OpenJarvis server configuration for DevOS JARVIS
+# Copy to config/openjarvis/config.toml (gitignored) and customize.
+# Never commit real API keys. Set OPENJARVIS_API_KEY via environment variable.
+
+[server]
+host = "127.0.0.1"
+port = 8000
+workers = 1
+# Reconciled with [agent] default_agent below (D13 / P2-1)
+agent = "simple"
+# Leave blank to select per request from DevOS ModelRouter
+model = ""
+# Browser talks only to DevOS FastAPI (:8100), never directly to OpenJarvis.
+cors_origins = ["http://127.0.0.1:8100", "http://localhost:8100"]
+
+[engine]
+default = "ollama"
+
+[engine.ollama]
+# Single shared Ollama runtime (overridden by OLLAMA_HOST env var)
+host = "http://127.0.0.1:11434"
+
+[agent]
+default_agent = "simple"
+max_turns = 10
+# IMPORTANT: DevOS Postgres (ContextAssembler) is the single memory owner.
+# Disable OpenJarvis memory injection to prevent split-brain / double injection.
+context_from_memory = false
+
+[tools.mcp]
+enabled = true
+# Path relative to this config directory
+servers = "mcp_servers.json"
+
+[telemetry]
+enabled = true

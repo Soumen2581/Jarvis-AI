@@ -81,6 +81,10 @@ class Worker:
             async with AsyncSessionLocal() as db:
                 await expire_stale_leases(db)
                 await queue_service.push_delayed_ready(db)
+                if self.settings.proactive_enabled:
+                    from app.services.proactive.engine import enqueue_proactive_tick
+
+                    await enqueue_proactive_tick(db)
                 await db.commit()
             await asyncio.sleep(self.settings.worker_heartbeat_seconds)
 
@@ -176,6 +180,28 @@ class Worker:
                 elif job.job_type == queue_service.JOB_SCHEDULE_READY:
                     session_id = UUID(str(job.payload["execution_session_id"]))
                     await self.orchestrator.schedule_ready_tasks(db, session_id)
+                    job = await db.get(WorkerJob, job_id)
+                    if job:
+                        await queue_service.mark_completed(db, job)
+                    await db.commit()
+                elif job.job_type == queue_service.JOB_PROACTIVE_TICK:
+                    from app.services.proactive.engine import get_proactive_engine
+
+                    engine = get_proactive_engine(db)
+                    await engine.tick(worker_id=self.worker_id)
+                    job = await db.get(WorkerJob, job_id)
+                    if job:
+                        await queue_service.mark_completed(db, job)
+                    await db.commit()
+                elif job.job_type == queue_service.JOB_PROACTIVE_SCHEDULE_RUN:
+                    from app.services.proactive.engine import get_proactive_engine
+
+                    engine = get_proactive_engine(db)
+                    await engine.run_schedule(
+                        schedule_id=UUID(str(job.payload["schedule_id"])),
+                        run_id=UUID(str(job.payload["run_id"])),
+                        worker_id=self.worker_id,
+                    )
                     job = await db.get(WorkerJob, job_id)
                     if job:
                         await queue_service.mark_completed(db, job)

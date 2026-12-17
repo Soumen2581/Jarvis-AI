@@ -18,7 +18,18 @@ os.environ["DATABASE_URL"] = os.environ.get(
 os.environ["REDIS_URL"] = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/1")
 os.environ["OPENAI_API_KEY"] = ""
 os.environ["ANTHROPIC_API_KEY"] = ""
-os.environ["API_CORS_ORIGINS"] = "http://localhost:3000"
+os.environ["JARVIS_AGENT_RUNTIME"] = "auto"
+os.environ["HERMES_ENABLED"] = "false"
+os.environ["HERMES_API_KEY"] = ""
+os.environ["OPENJARVIS_ENABLED"] = "false"
+os.environ["OPENJARVIS_API_KEY"] = ""
+os.environ["VOICE_DAEMON_ENABLED"] = "false"
+os.environ["WAKE_WORD_ENABLED"] = "false"
+os.environ["DESKTOP_ACTIONS_ENABLED"] = "false"
+os.environ["AUTONOMOUS_EXECUTION_ENABLED"] = "false"
+os.environ["API_CORS_ORIGINS"] = "http://localhost:3100"
+# Soft mode for suite-wide compatibility; M4 tests enable hard enforcement explicitly
+os.environ.setdefault("AI_BUDGET_ENFORCEMENT", "false")
 
 from app.core.config import get_settings
 

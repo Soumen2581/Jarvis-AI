@@ -93,7 +93,9 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
       "execution.completed",
       "execution.failed",
       "execution.cancelled",
-    ].forEach((type) => source.addEventListener(type, handler as EventListener));
+    ].forEach((type) =>
+      source.addEventListener(type, handler as unknown as EventListener),
+    );
 
     source.onerror = () => {
       // Browser will reconnect; also poll as backup
@@ -163,7 +165,7 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
             <Badge variant={taskStatusVariant(detail.status)}>{detail.status}</Badge>
             <span className="text-xs text-slate-500">mode {detail.mode}</span>
           </div>
-          <p className="max-w-3xl text-sm text-slate-700">{detail.request_text}</p>
+          <p className="max-w-3xl text-sm text-slate-300">{detail.request_text}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {detail.status === "awaiting_approval" ? (
@@ -221,8 +223,8 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
           ) : null}
         </div>
       </div>
-      {error ? <p className="text-sm text-rose-600">{error}</p> : null}
-      {detail.error ? <p className="text-sm text-rose-600">{detail.error}</p> : null}
+      {error ? <p className="text-sm text-rose-300">{error}</p> : null}
+      {detail.error ? <p className="text-sm text-rose-300">{detail.error}</p> : null}
 
       {detail.worktree ? (
         <Card>
@@ -255,11 +257,11 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
           <CardBody className="space-y-3 text-sm">
             {plan ? (
               <>
-                <p className="font-medium text-slate-900">{plan.summary}</p>
+                <p className="font-medium text-slate-100">{plan.summary}</p>
                 {plan.assumptions?.length ? (
                   <div>
                     <p className="text-[11px] uppercase tracking-wide text-slate-500">Assumptions</p>
-                    <ul className="mt-1 list-disc pl-4 text-slate-600">
+                    <ul className="mt-1 list-disc pl-4 text-slate-400">
                       {plan.assumptions.map((item) => (
                         <li key={item}>{item}</li>
                       ))}
@@ -269,7 +271,7 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
                 {plan.risks?.length ? (
                   <div>
                     <p className="text-[11px] uppercase tracking-wide text-slate-500">Risks</p>
-                    <ul className="mt-1 list-disc pl-4 text-slate-600">
+                    <ul className="mt-1 list-disc pl-4 text-slate-400">
                       {plan.risks.map((item) => (
                         <li key={item}>{item}</li>
                       ))}
@@ -278,7 +280,7 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
                 ) : null}
                 <div className="space-y-2">
                   {plan.tasks?.map((task) => (
-                    <div key={task.key} className="rounded border border-slate-200 px-3 py-2">
+                    <div key={task.key} className="rounded border border-slate-400/15 px-3 py-2">
                       <div className="font-medium">
                         <span className="font-mono text-[11px] text-teal-800">{task.key}</span>{" "}
                         {task.title}
@@ -289,7 +291,7 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
                           ? ` · depends on ${task.depends_on.join(", ")}`
                           : " · no deps"}
                       </div>
-                      <p className="mt-1 text-xs text-slate-600">{task.description}</p>
+                      <p className="mt-1 text-xs text-slate-400">{task.description}</p>
                     </div>
                   ))}
                 </div>
@@ -320,7 +322,7 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
               </p>
             ) : null}
             {detail.agent_runs.slice(0, 12).map((run) => (
-              <div key={run.id} className="rounded-md border border-slate-200 px-3 py-2 text-sm">
+              <div key={run.id} className="rounded-md border border-slate-400/15 px-3 py-2 text-sm">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium">{run.agent_type}</span>
                   <Badge variant={taskStatusVariant(run.status)}>{run.status}</Badge>
@@ -330,9 +332,9 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
                   {run.tokens_in + run.tokens_out}
                 </div>
                 {run.output_payload && typeof run.output_payload.summary === "string" ? (
-                  <p className="mt-1 text-xs text-slate-700">{run.output_payload.summary}</p>
+                  <p className="mt-1 text-xs text-slate-300">{run.output_payload.summary}</p>
                 ) : null}
-                {run.error ? <p className="mt-1 text-xs text-rose-600">{run.error}</p> : null}
+                {run.error ? <p className="mt-1 text-xs text-rose-300">{run.error}</p> : null}
               </div>
             ))}
           </CardBody>
@@ -352,7 +354,7 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
                       #{event.sequence} · {formatDate(event.created_at)}
                     </span>
                   </div>
-                  <p className="text-slate-700">{event.message}</p>
+                  <p className="text-slate-300">{event.message}</p>
                 </div>
               ))
             )}
@@ -373,7 +375,7 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
                   +{detail.changeset.files_added} ~{detail.changeset.files_modified} -
                   {detail.changeset.files_deleted}
                 </p>
-                <ul className="text-xs text-slate-600">
+                <ul className="text-xs text-slate-400">
                   {(detail.changeset.changed_files || []).slice(0, 40).map((f) => (
                     <li key={`${f.action}-${f.path}`} className="font-mono">
                       {f.action} {f.path}
@@ -399,15 +401,15 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
               <p className="text-slate-500">No reviews yet.</p>
             ) : (
               (detail.reviews || []).map((review) => (
-                <div key={review.id} className="rounded border border-slate-200 px-3 py-2">
+                <div key={review.id} className="rounded border border-slate-400/15 px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium">{review.reviewer_agent}</span>
                     <Badge variant={taskStatusVariant(review.status)}>{review.verdict || review.status}</Badge>
                   </div>
                   {review.self_review_blocked ? (
-                    <p className="mt-1 text-xs text-rose-600">Self-review blocked</p>
+                    <p className="mt-1 text-xs text-rose-300">Self-review blocked</p>
                   ) : null}
-                  <p className="mt-1 text-xs text-slate-700">{review.summary}</p>
+                  <p className="mt-1 text-xs text-slate-300">{review.summary}</p>
                   {review.security_concerns?.length ? (
                     <ul className="mt-1 list-disc pl-4 text-xs text-rose-700">
                       {review.security_concerns.map((c) => (
@@ -432,16 +434,16 @@ export function ExecutionLive({ initial }: { initial: ExecutionDetail }) {
             <p className="text-slate-500">No sandboxed commands recorded for this execution.</p>
           ) : (
             (detail.command_audits || []).map((cmd) => (
-              <div key={cmd.id} className="rounded border border-slate-200 px-3 py-2">
+              <div key={cmd.id} className="rounded border border-slate-400/15 px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[11px]">{(cmd.argv || []).join(" ")}</span>
                   <Badge variant={taskStatusVariant(cmd.status)}>{cmd.status}</Badge>
                 </div>
                 {cmd.denial_reason ? (
-                  <p className="text-xs text-rose-600">{cmd.denial_reason}</p>
+                  <p className="text-xs text-rose-300">{cmd.denial_reason}</p>
                 ) : null}
                 {cmd.stdout ? (
-                  <pre className="mt-1 max-h-24 overflow-auto bg-slate-50 p-2 text-[10px]">{cmd.stdout}</pre>
+                  <pre className="mt-1 max-h-24 overflow-auto bg-slate-950/80 text-slate-200 p-2 text-[10px]">{cmd.stdout}</pre>
                 ) : null}
                 {cmd.stderr ? (
                   <pre className="mt-1 max-h-24 overflow-auto bg-rose-50 p-2 text-[10px] text-rose-800">

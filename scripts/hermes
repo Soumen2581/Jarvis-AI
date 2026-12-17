@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Dedicated process manager for Nous Research Hermes Agent (isolated in .envs/hermes).
+# Enforces loopback binding, single-instance PID lock, isolated HERMES_HOME, and health checks.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HERMES_VENV="${HERMES_VENV:-$REPO_ROOT/.envs/hermes}"
+HERMES_BIN="$HERMES_VENV/bin/hermes"
+HERMES_HOME_DIR="${HERMES_HOME:-$REPO_ROOT/.envs/hermes-home}"
+PID_FILE="$HERMES_HOME_DIR/hermes.pid"
+LOG_FILE="$HERMES_HOME_DIR/hermes-gateway.log"
+TEMPLATE_DIR="$REPO_ROOT/config/hermes"
+
+if [[ -f "$REPO_ROOT/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$REPO_ROOT/.env"
+  set +a
+fi
+
+HOST="${HERMES_HOST:-${API_SERVER_HOST:-127.0.0.1}}"
+PORT="${HERMES_PORT:-${API_SERVER_PORT:-8642}}"
+BASE_URL="${HERMES_BASE_URL:-http://${HOST}:${PORT}}"
+KEY="${HERMES_API_KEY:-${API_SERVER_KEY:-}}"
+STARTUP_TIMEOUT="${HERMES_STARTUP_TIMEOUT:-30}"
+
+ensure_installed() {
+  if [[ ! -x "$HERMES_BIN" ]]; then
+    cat >&2 <<EOF
+Hermes Agent is not installed at $HERMES_VENV.
+Install into an isolated Python 3.14 venv using official uv.lock:
+
+  mkdir -p "$REPO_ROOT/.envs"
+  curl -sfL https://github.com/NousResearch/hermes-agent/archive/refs/tags/v1.0.6.tar.gz -o "$REPO_ROOT/.envs/hermes-v1.0.6.tar.gz"
+  tar -xzf "$REPO_ROOT/.envs/hermes-v1.0.6.tar.gz" -C "$REPO_ROOT/.envs"
+  mv "$REPO_ROOT/.envs/hermes-agent-1.0.6" "$REPO_ROOT/.envs/hermes-src"
+  UV_PROJECT_ENVIRONMENT="$HERMES_VENV" uv sync --project "$REPO_ROOT/.envs/hermes-src" --python 3.14 --extra mcp --no-dev
+EOF
+    exit 1
+  fi
+}
+
+ensure_home() {
+  mkdir -p "$HERMES_HOME_DIR"
+  chmod 700 "$HERMES_HOME_DIR" 2>/dev/null || true
+  if [[ ! -f "$HERMES_HOME_DIR/config.yaml" && -f "$TEMPLATE_DIR/config.yaml.example" ]]; then
+    cp "$TEMPLATE_DIR/config.yaml.example" "$HERMES_HOME_DIR/config.yaml"
+    echo "Bootstrapped $HERMES_HOME_DIR/config.yaml from config/hermes/config.yaml.example"
+  fi
+  if [[ ! -f "$HERMES_HOME_DIR/SOUL.md" && -f "$TEMPLATE_DIR/SOUL.md" ]]; then
+    cp "$TEMPLATE_DIR/SOUL.md" "$HERMES_HOME_DIR/SOUL.md"
+  fi
+}
+
+is_running() {
+  if [[ -f "$PID_FILE" ]]; then
+    local pid
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$pid" && "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$PID_FILE"
+  fi
+  return 1
+}
+
+check_health() {
+  curl -sf --max-time 3 "${BASE_URL%/}/health" >/dev/null 2>&1
+}
+
+export_runtime_env() {
+  export DEVOS_REPO_ROOT="$REPO_ROOT"
+  export HERMES_HOME="$HERMES_HOME_DIR"
+  export API_SERVER_HOST="$HOST"
+  export API_SERVER_PORT="$PORT"
+  export OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
+  if [[ -n "$KEY" ]]; then
+    export API_SERVER_KEY="$KEY"
+  fi
+}
+
+cmd_start() {
+  ensure_installed
+  ensure_home
+  if [[ -z "$KEY" ]]; then
+    echo "Refusing to start Hermes API server: set HERMES_API_KEY (e.g. \`openssl rand -hex 32\`) in .env." >&2
+    exit 1
+  fi
+  if is_running; then
+    echo "Hermes is already running (PID $(cat "$PID_FILE"))."
+    return 0
+  fi
+  export_runtime_env
+  nohup "$HERMES_BIN" gateway run >>"$LOG_FILE" 2>&1 < /dev/null &
+  local pid=$!
+  echo "$pid" >"$PID_FILE"
+
+  local i
+  for ((i = 1; i <= STARTUP_TIMEOUT; i++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "Hermes exited unexpectedly during startup. Check $LOG_FILE:" >&2
+      tail -n 30 "$LOG_FILE" >&2 || true
+      rm -f "$PID_FILE"
+      exit 1
+    fi
+    if check_health; then
+      echo "Hermes started (PID $pid) on $BASE_URL (log: $LOG_FILE)"
+      return 0
+    fi
+    sleep 1
+  done
+
+  echo "Timed out waiting ${STARTUP_TIMEOUT}s for Hermes health at $BASE_URL/health (PID $pid)." >&2
+  tail -n 20 "$LOG_FILE" >&2 || true
+  exit 1
+}
+
+cmd_stop() {
+  if ! is_running; then
+    echo "Hermes is not running."
+    return 0
+  fi
+  local pid
+  pid="$(cat "$PID_FILE")"
+  kill -TERM "$pid" 2>/dev/null || true
+  local i
+  for ((i = 1; i <= 15; i++)); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$PID_FILE"
+      echo "Hermes stopped (PID $pid)."
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Hermes PID $pid did not stop gracefully; sending SIGKILL." >&2
+  kill -KILL "$pid" 2>/dev/null || true
+  rm -f "$PID_FILE"
+}
+
+cmd_status() {
+  if is_running; then
+    local pid health_str
+    pid="$(cat "$PID_FILE")"
+    if check_health; then
+      health_str="healthy"
+    else
+      health_str="unhealthy"
+    fi
+    echo "running (PID $pid, $BASE_URL, $health_str)"
+  else
+    echo "stopped ($BASE_URL)"
+    exit 3
+  fi
+}
+
+cmd_health() {
+  curl -sfS --max-time 3 "${BASE_URL%/}/health"
+  echo ""
+}
+
+cmd_logs() {
+  local lines="${1:-100}"
+  if [[ -f "$LOG_FILE" ]]; then
+    tail -n "$lines" "$LOG_FILE"
+  else
+    echo "No log file yet at $LOG_FILE"
+  fi
+}
+
+cmd_run() {
+  ensure_installed
+  ensure_home
+  if [[ -z "$KEY" ]]; then
+    echo "Refusing to start Hermes API server: set HERMES_API_KEY in .env." >&2
+    exit 1
+  fi
+  export_runtime_env
+  exec "$HERMES_BIN" gateway run
+}
+
+case "${1:-status}" in
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  restart) cmd_stop; cmd_start ;;
+  status) cmd_status ;;
+  health) cmd_health ;;
+  logs) shift || true; cmd_logs "${1:-100}" ;;
+  run) cmd_run ;;
+  version) ensure_installed; exec "$HERMES_BIN" --version ;;
+  *)
+    echo "Usage: $0 {start|stop|restart|status|health|logs [N]|run|version}" >&2
+    exit 2
+    ;;
+esac

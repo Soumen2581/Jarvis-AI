@@ -45,3 +45,7 @@ class SandboxAdapter(ABC):
     @abstractmethod
     def describe(self) -> dict[str, Any]:
         raise NotImplementedError
+
+    async def cancel(self, audit_id: UUID) -> bool:
+        """Terminate a running command and its descendants if tracked."""
+        return False

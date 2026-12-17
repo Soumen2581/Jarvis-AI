@@ -121,9 +121,16 @@ async def start_review(
                 f"Files: {json.dumps(files)}\n"
                 f"<<<UNTRUSTED_DIFF>>>\n{diff}\n<<<END_UNTRUSTED_DIFF>>>"
             )
+            from app.ai.registry import TaskClass
+
             response = await model_router.complete(
                 [LLMMessage(role="system", content=system), LLMMessage(role="user", content=user)],
                 tier="strong",
+                task_class=TaskClass.REVIEW,
+                db=db,
+                project_id=session.project_id,
+                execution_session_id=execution_session_id,
+                client_request_id=f"review:{execution_session_id}",
             )
             content = response.content.strip()
             if content.startswith("```"):

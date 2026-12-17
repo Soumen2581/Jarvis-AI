@@ -32,9 +32,9 @@ export default async function HistoryPage() {
       <Card>
         <CardHeader title="Completed sessions" description={`${finished.length} finished`} />
         <CardBody className="p-0">
-          {error ? <p className="p-4 text-sm text-rose-600">{error}</p> : null}
+          {error ? <p className="p-4 text-sm text-rose-300">{error}</p> : null}
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-100 bg-slate-50/80 text-[11px] uppercase tracking-wide text-slate-500">
+            <thead className="border-b border-slate-400/15 bg-slate-900/70 text-[11px] uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-2 font-medium">Request</th>
                 <th className="px-4 py-2 font-medium">Project</th>

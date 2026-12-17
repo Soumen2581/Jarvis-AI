@@ -1,0 +1,69 @@
+# Hermes Agent configuration template for DevOS → J.A.R.V.I.S.
+# Bootstrapped automatically into .envs/hermes-home/config.yaml by `scripts/hermes`.
+# Do NOT commit secrets here; set HERMES_API_KEY / API_SERVER_KEY in repo root `.env`.
+
+model:
+  # Local inference via the single shared DevOS Ollama daemon (never launch a second Ollama).
+  # NOTE: Hermes recommends >=64K context for long autonomous tool loops.
+  # On a 16 GB MacBook Air M4, a 64K KV cache + large weights may cause memory pressure;
+  # configure an optional cloud provider below for heavy multi-step coding/research.
+  provider: "custom"
+  base_url: "http://127.0.0.1:11434/v1"
+  # Leave default blank or set to an actually installed Ollama model (`ollama list`).
+  default: ""
+
+  # Optional cloud fallback (uncomment and supply key in .env, never in this file):
+  # provider: "openrouter"
+  # base_url: "https://openrouter.ai/api/v1"
+  # default: "anthropic/claude-sonnet-4-5"
+
+platforms:
+  api_server:
+    enabled: true
+    host: "127.0.0.1"
+    port: 8642
+    # Key is injected from API_SERVER_KEY / HERMES_API_KEY in the process environment.
+    model_name: "jarvis-hermes"
+
+skills:
+  creation_nudge_interval: 20
+  # Read-only curated J.A.R.V.I.S. skill library (expanded via DEVOS_REPO_ROOT env var).
+  external_dirs:
+    - "${DEVOS_REPO_ROOT}/config/hermes/skills"
+
+memory:
+  # Hermes owns scoped agent working notes; DevOS PostgreSQL owns user identity,
+  # user profile, and canonical conversation/approved-memory persistence.
+  memory_enabled: true
+  user_profile_enabled: false
+
+agent:
+  # Bounded turn & inactivity limits for 16 GB unified memory safety.
+  max_turns: 25
+  gateway_timeout: 300
+
+delegation:
+  # Single shared runtime model (never spawn permanent per-specialist model instances).
+  # Bounded concurrency/depth for 16 GB Apple Silicon safety; strict permission inheritance.
+  max_concurrent_children: 3
+  max_spawn_depth: 1
+  max_iterations: 12
+  orchestrator_enabled: false
+  subagent_auto_approve: false
+  inherit_mcp_toolsets: true
+  child_timeout_seconds: 180
+
+terminal:
+  backend: "local"
+  cwd: "."
+  timeout: 120
+
+# Hermes is the sole MCP client/owner. Do not duplicate MCP servers in DevOS or OpenJarvis.
+# Uncomment the DevOS internal bridge once DevOS API is running on 127.0.0.1:8100.
+# mcp_servers:
+#   devos:
+#     command: "${DEVOS_REPO_ROOT}/.envs/hermes/bin/python"
+#     args: ["${DEVOS_REPO_ROOT}/packages/devos-mcp/server.py"]
+#     env:
+#       DEVOS_API_URL: "http://127.0.0.1:8100"
+#       DEVOS_INTERNAL_TOOL_TOKEN: "${DEVOS_INTERNAL_TOOL_TOKEN}"

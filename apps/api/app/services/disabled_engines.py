@@ -17,10 +17,16 @@ from app.interfaces.voice import SpeechAudio, Transcript, VoiceEngine
 
 class DisabledVoiceEngine(VoiceEngine):
     async def transcribe(self, audio: bytes, *, content_type: str = "audio/wav") -> Transcript:
-        raise RuntimeError("Voice engine is not enabled in this phase. No transcription was performed.")
+        del audio, content_type
+        raise RuntimeError("Voice engine is not enabled. No transcription was performed.")
 
     async def synthesize(self, text: str, *, voice: str | None = None) -> SpeechAudio:
-        return SpeechAudio(unavailable_reason="Voice engine is not enabled in this phase.")
+        del text
+        return SpeechAudio(
+            unavailable_reason="Voice engine is not enabled. Falling back to text only.",
+            provider="disabled",
+            voice=voice,
+        )
 
 
 class DisabledComputerEngine(ComputerInteractionEngine):
@@ -42,3 +48,10 @@ class DisabledProactiveEngine(ProactiveIntelligenceEngine):
 
     async def evaluate(self) -> list[ProactiveAlert]:
         return []
+
+    async def tick(self) -> dict:
+        return {
+            "ok": False,
+            "executed": False,
+            "message": "Proactive engine disabled — no monitoring or schedules ran",
+        }

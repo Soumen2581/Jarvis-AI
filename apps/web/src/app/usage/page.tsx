@@ -1,37 +1,41 @@
-import { PhasePlaceholder } from "@/components/phase-placeholder";
-import { api, type AIStatus, type OverviewStats } from "@/lib/api";
+import { Shell } from "@/components/layout/shell";
+import { ModelCenter } from "@/components/model-center";
+import {
+  api,
+  type AIStatus,
+  type JarvisModelCatalog,
+  type OverviewStats,
+} from "@/lib/api";
 
+export const dynamic = "force-dynamic";
 
 export default async function UsagePage() {
+  let catalog: JarvisModelCatalog | null = null;
   let overview: OverviewStats | null = null;
-  let ai: AIStatus | null = null;
+  let aiStatus: AIStatus | null = null;
+  let error: string | null = null;
+
   try {
-    [overview, ai] = await Promise.all([api.overview(), api.aiStatus()]);
-  } catch {
-    overview = null;
+    [catalog, overview, aiStatus] = await Promise.all([
+      api.jarvis.models(),
+      api.overview().catch(() => null),
+      api.aiStatus().catch(() => null),
+    ]);
+  } catch (err) {
+    error = err instanceof Error ? err.message : "Failed to load model catalog";
   }
 
   return (
-    <PhasePlaceholder
-      title="AI Usage and Costs"
-      description="Token and cost accounting across providers."
-      phaseNote="usage_events table is live; events appear when the model router records calls."
+    <Shell
+      title="Model Center & Usage"
+      description="Shared Ollama models, complexity-based tier routing, and DB-backed spend accounting."
     >
-      {overview ? (
-        <div className="space-y-1">
-          <p>Total tokens: {overview.usage_tokens_total}</p>
-          <p>Estimated cost: ${Number(overview.usage_cost_usd).toFixed(4)}</p>
-          <p>Daily budget: ${ai?.daily_budget_usd.toFixed(2) ?? "—"}</p>
-          <p>
-            Providers:{" "}
-            {Object.entries(overview.ai_providers)
-              .map(([name, ok]) => `${name}=${ok ? "on" : "off"}`)
-              .join(", ")}
-          </p>
-        </div>
-      ) : (
-        <p>Unable to load usage stats.</p>
-      )}
-    </PhasePlaceholder>
+      <ModelCenter
+        initialCatalog={catalog}
+        overview={overview}
+        aiStatus={aiStatus}
+        error={error}
+      />
+    </Shell>
   );
 }

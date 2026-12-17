@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Explicit wrapper for isair/jarvis voice daemon (isolated Python 3.12 venv).
+# NOTE: isair/jarvis uses a Non-Commercial License (personal/educational/research use only).
+# NOTE: Dictation is unavailable on macOS 26+. Keep VOICE_DAEMON_ENABLED=false until validated.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VENV_DIR="${VOICEJARVIS_VENV:-$REPO_ROOT/.envs/voicejarvis}"
+SRC_DIR="${VOICEJARVIS_SRC:-$REPO_ROOT/.envs/isair-jarvis-src}"
+CONFIG_PATH="${JARVIS_CONFIG_PATH:-$REPO_ROOT/config/voicejarvis/config.json}"
+
+if [[ -f "$REPO_ROOT/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$REPO_ROOT/.env"
+  set +a
+fi
+
+if [[ "${VOICE_DAEMON_ENABLED:-false}" != "true" ]]; then
+  echo "VOICE_DAEMON_ENABLED is false. Set VOICE_DAEMON_ENABLED=true in .env after validation." >&2
+  exit 1
+fi
+
+if [[ ! -x "$VENV_DIR/bin/python" || ! -d "$SRC_DIR/src/jarvis" ]]; then
+  cat >&2 <<EOF
+isair/jarvis is not installed.
+Requires an isolated Python 3.12 venv (pins numpy<2, pydantic<2.14):
+
+  git clone https://github.com/isair/jarvis.git "$SRC_DIR"
+  uv venv --python 3.12 "$VENV_DIR"
+  uv pip install --python "$VENV_DIR/bin/python" -r "$SRC_DIR/requirements.txt"
+  cp "$REPO_ROOT/config/voicejarvis/config.json.example" "$CONFIG_PATH"
+EOF
+  exit 1
+fi
+
+export JARVIS_CONFIG_PATH="$CONFIG_PATH"
+export PYTHONPATH="$SRC_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+exec "$VENV_DIR/bin/python" -m jarvis.main "$@"

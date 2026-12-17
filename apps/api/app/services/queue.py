@@ -22,6 +22,8 @@ logger = get_logger("devos.queue")
 
 JOB_RUN_AGENT_TASK = "run_agent_task"
 JOB_SCHEDULE_READY = "schedule_ready_tasks"
+JOB_PROACTIVE_TICK = "proactive_tick"
+JOB_PROACTIVE_SCHEDULE_RUN = "proactive_schedule_run"
 
 
 async def enqueue_job(
