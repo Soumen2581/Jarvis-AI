@@ -18,6 +18,7 @@ from sqlalchemy import text
 from app.core.config import Settings, get_settings
 from app.db.redis import redis_ping
 from app.db.session import AsyncSessionLocal
+from app.integrations.hermes import HermesClient, HermesError
 from app.integrations.openjarvis import (
     OllamaHealthClient,
     OpenJarvisAuthError,
@@ -31,12 +32,14 @@ from app.schemas.jarvis_platform import (
     ServiceStatus,
     SystemTelemetry,
 )
+from app.services.agent_runtime import resolve_active_runtime_name
 from app.services.realtime_hub import get_event_hub
 
 
 def get_feature_flags(settings: Settings | None = None) -> FeatureFlagsResponse:
     cfg = settings or get_settings()
     return FeatureFlagsResponse(
+        hermes_enabled=cfg.hermes_enabled,
         openjarvis_enabled=cfg.openjarvis_enabled,
         voice_enabled=cfg.voice_enabled,
         voice_daemon_enabled=cfg.voice_daemon_enabled,
@@ -263,48 +266,91 @@ def _voice_status(settings: Settings) -> ServiceStatus:
     )
 
 
+async def _probe_hermes(
+    cfg: Settings,
+    hermes_client: HermesClient | None = None,
+) -> ServiceStatus:
+    if not cfg.hermes_enabled:
+        return ServiceStatus(
+            name="hermes",
+            status="disabled",
+            enabled=False,
+            endpoint=cfg.hermes_base_url,
+            detail="Set HERMES_ENABLED=true and HERMES_API_KEY to enable",
+        )
+    client = hermes_client or HermesClient.from_settings(cfg)
+    started = time.perf_counter()
+    try:
+        data = await client.health()
+        latency = round((time.perf_counter() - started) * 1000, 2)
+        return ServiceStatus(
+            name="hermes",
+            status=str(data.get("status", "ok")),
+            enabled=True,
+            endpoint=cfg.hermes_base_url,
+            latency_ms=latency,
+            metadata={"platform": data.get("platform"), "version": data.get("version")},
+        )
+    except HermesError as exc:
+        latency = round((time.perf_counter() - started) * 1000, 2)
+        return ServiceStatus(
+            name="hermes",
+            status="offline",
+            enabled=True,
+            endpoint=cfg.hermes_base_url,
+            latency_ms=latency,
+            detail=str(exc)[:180],
+        )
+
+
 async def collect_runtime_health(
     *,
     settings: Settings | None = None,
     openjarvis_client: OpenJarvisClient | None = None,
+    hermes_client: HermesClient | None = None,
     ollama_client: OllamaHealthClient | None = None,
     check_core_stores: bool = True,
 ) -> RuntimeHealthResponse:
     cfg = settings or get_settings()
     flags = get_feature_flags(cfg)
     telemetry = collect_system_telemetry()
+    active_runtime = resolve_active_runtime_name(cfg)
 
     services: list[ServiceStatus] = [
         ServiceStatus(name="devos_api", status="ok", endpoint=f"http://{cfg.api_host}:{cfg.api_port}")
     ]
     if check_core_stores:
-        db_status, redis_status, oj_status, (ollama_status, active_model) = await asyncio.gather(
+        db_status, redis_status, hermes_status, oj_status, (ollama_status, active_model) = await asyncio.gather(
             _probe_database(),
             _probe_redis(),
+            _probe_hermes(cfg, hermes_client),
             _probe_openjarvis(cfg, openjarvis_client),
             _probe_ollama(cfg, ollama_client),
         )
-        services.extend([db_status, redis_status, oj_status, ollama_status])
+        services.extend([db_status, redis_status, hermes_status, oj_status, ollama_status])
     else:
-        oj_status, (ollama_status, active_model) = await asyncio.gather(
+        hermes_status, oj_status, (ollama_status, active_model) = await asyncio.gather(
+            _probe_hermes(cfg, hermes_client),
             _probe_openjarvis(cfg, openjarvis_client),
             _probe_ollama(cfg, ollama_client),
         )
-        services.extend([oj_status, ollama_status])
+        services.extend([hermes_status, oj_status, ollama_status])
 
     services.append(_voice_status(cfg))
 
     core_bad = any(
         s.name in {"postgres", "redis"} and s.status != "ok" for s in services
     )
-    oj_bad = oj_status.enabled and oj_status.status != "ok"
+    runtime_bad = (hermes_status.enabled and hermes_status.status != "ok") or (
+        oj_status.enabled and oj_status.status != "ok"
+    )
     if core_bad:
         overall = "degraded"
         orb = AssistantOrbState.OFFLINE
-    elif oj_bad:
+    elif runtime_bad:
         overall = "degraded"
         orb = AssistantOrbState.ERROR
-    elif cfg.openjarvis_enabled and ollama_status.status != "ok":
+    elif (cfg.hermes_enabled or cfg.openjarvis_enabled) and ollama_status.status != "ok":
         overall = "degraded"
         orb = AssistantOrbState.OFFLINE
     else:
@@ -315,7 +361,8 @@ async def collect_runtime_health(
     return RuntimeHealthResponse(
         status=overall,
         orb_state=orb,
-        active_model=active_model or (cfg.openjarvis_default_model or None),
+        active_runtime=active_runtime,
+        active_model=active_model or (cfg.hermes_default_model or cfg.openjarvis_default_model or None),
         services=services,
         telemetry=telemetry,
         flags=flags,

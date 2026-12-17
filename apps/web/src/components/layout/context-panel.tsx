@@ -92,11 +92,33 @@ export function JarvisContextPanel({ open }: { open: boolean }) {
 
       <div className="space-y-3 border-b border-[#8295A8]/12 px-4 py-3.5 text-xs">
         <div className="flex items-center justify-between gap-2">
+          <span className="text-[#8295A8]">Runtime</span>
+          <span className="truncate font-mono text-[11px] uppercase text-[#53DFFF]">
+            {typeof lastAgentEvent?.runtime === "string" ? lastAgentEvent.runtime : "Standby"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <span className="text-[#8295A8]">Active Agent</span>
           <span className="truncate font-mono text-[11px] text-[#EAF6FF]">
             {typeof lastAgentEvent?.agent_id === "string" ? lastAgentEvent.agent_id : "None"}
           </span>
         </div>
+        {typeof lastAgentEvent?.tool === "string" ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#8295A8]">Tool</span>
+            <span className="truncate font-mono text-[11px] text-[#9275FF]">
+              {lastAgentEvent.tool}
+            </span>
+          </div>
+        ) : null}
+        {lastAgentEvent?.event === "agent.approval_required" ? (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2 py-1">
+            <span className="font-mono text-[10px] uppercase text-amber-300">Approval Required</span>
+            <Link href="/agents" className="font-mono text-[10px] text-amber-200 underline">
+              Review
+            </Link>
+          </div>
+        ) : null}
         <div className="flex items-center justify-between gap-2">
           <span className="text-[#8295A8]">Last Model</span>
           <span className="truncate font-mono text-[11px] text-[#53DFFF]">

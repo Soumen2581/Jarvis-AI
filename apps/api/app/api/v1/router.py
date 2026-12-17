@@ -14,6 +14,7 @@ from app.api.v1 import (
     intelligence,
     jarvis,
     jarvis_agents,
+    jarvis_hermes,
     jarvis_internal,
     jarvis_models,
     jarvis_voice,
@@ -41,6 +42,7 @@ api_router.include_router(executions.router, prefix="/api/v1")
 api_router.include_router(tools.router, prefix="/api/v1")
 api_router.include_router(jarvis.router, prefix="/api/v1")
 api_router.include_router(jarvis_agents.router, prefix="/api/v1")
+api_router.include_router(jarvis_hermes.router, prefix="/api/v1")
 api_router.include_router(jarvis_internal.router, prefix="/api/v1")
 api_router.include_router(jarvis_models.router, prefix="/api/v1")
 api_router.include_router(jarvis_voice.router, prefix="/api/v1")

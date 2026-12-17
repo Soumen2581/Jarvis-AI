@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw, Send, Square } from "lucide-react";
 import {
   api,
   type AgentDefinition,
+  type HermesSkillsResponse,
+  type HermesStatus,
   type JarvisAgentsCatalog,
   type JarvisTracesResponse,
 } from "@/lib/api";
@@ -52,10 +54,49 @@ export function AgentCenter({
   const [traceDetails, setTraceDetails] = useState<Record<string, unknown>>({});
   const [traceLoading, setTraceLoading] = useState<string | null>(null);
 
+  const [hermesStatus, setHermesStatus] = useState<HermesStatus | null>(null);
+  const [hermesSkills, setHermesSkills] = useState<HermesSkillsResponse | null>(null);
+  const [hermesPrompt, setHermesPrompt] = useState("");
+  const [hermesRunId, setHermesRunId] = useState<string | null>(null);
+  const [hermesRunState, setHermesRunState] = useState<string | null>(null);
+  const [hermesRunError, setHermesRunError] = useState<string | null>(null);
+  const [hermesBusy, setHermesBusy] = useState(false);
+
+  const loadHermes = useCallback(async () => {
+    const [st, sk] = await Promise.allSettled([
+      api.jarvis.hermes.status(),
+      api.jarvis.hermes.skills(),
+    ]);
+    if (st.status === "fulfilled") setHermesStatus(st.value);
+    if (sk.status === "fulfilled") setHermesSkills(sk.value);
+  }, []);
+
+  useEffect(() => {
+    void loadHermes();
+  }, [loadHermes]);
+
+  const hermesOnline = hermesStatus?.status === "ok";
+  const activeRuntime = hermesStatus?.active_runtime ?? (catalog?.openjarvis_status === "ok" ? "openjarvis" : "unavailable");
+
   const { connected, recentEvents } = useJarvisStream();
   const agentEvents = useMemo(
     () => recentEvents.filter((ev) => ev.event.startsWith("agent.")).slice(0, 12),
     [recentEvents],
+  );
+  const pendingApproval = useMemo(
+    () =>
+      agentEvents.find(
+        (ev) =>
+          ev.event === "agent.approval_required" &&
+          typeof ev.run_id === "string" &&
+          !agentEvents.some(
+            (later) =>
+              later.id > ev.id &&
+              later.event === "agent.approval_responded" &&
+              later.run_id === ev.run_id,
+          ),
+      ) ?? null,
+    [agentEvents],
   );
 
   const agents = catalog?.agents ?? [];
@@ -89,7 +130,11 @@ export function AgentCenter({
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [c, t] = await Promise.all([api.jarvis.agents(), api.jarvis.traces(20)]);
+      const [c, t] = await Promise.all([
+        api.jarvis.agents(),
+        api.jarvis.traces(20),
+        loadHermes(),
+      ]);
       setCatalog(c);
       setTracesRes(t);
       setError(null);
@@ -98,7 +143,43 @@ export function AgentCenter({
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [loadHermes]);
+
+  const handleHermesRun = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hermesPrompt.trim() || !hermesOnline) return;
+    setHermesBusy(true);
+    setHermesRunError(null);
+    try {
+      const res = await api.jarvis.hermes.createRun({ input: hermesPrompt.trim() });
+      const id = String(res.run_id ?? res.id ?? "");
+      setHermesRunId(id || null);
+      setHermesRunState(String(res.status ?? "queued"));
+      setHermesPrompt("");
+    } catch (err) {
+      setHermesRunError(err instanceof Error ? err.message : "Hermes run failed");
+    } finally {
+      setHermesBusy(false);
+    }
+  };
+
+  const handleHermesStop = async () => {
+    if (!hermesRunId) return;
+    try {
+      await api.jarvis.hermes.stop(hermesRunId);
+      setHermesRunState("stopping");
+    } catch (err) {
+      setHermesRunError(err instanceof Error ? err.message : "Failed to stop run");
+    }
+  };
+
+  const handleHermesApproval = async (runId: string, choice: "once" | "deny", approvalId?: string) => {
+    try {
+      await api.jarvis.hermes.approve(runId, choice, approvalId);
+    } catch (err) {
+      setHermesRunError(err instanceof Error ? err.message : "Failed to submit approval");
+    }
+  };
 
   const handleRun = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,12 +242,15 @@ export function AgentCenter({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">JARVIS Custom & OpenJarvis Agents</h2>
+          <h2 className="text-sm font-semibold text-slate-100">JARVIS Agents & Hermes Runtime</h2>
           <p className="text-xs text-slate-400">
-            {catalog?.detail ?? "Registered via packages/devos-agents manifest into OpenJarvis."}
+            Hermes Agent is the primary autonomous runtime (OpenJarvis kept for legacy rollback).
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Badge variant={hermesOnline ? "success" : hermesStatus?.status === "disabled" ? "muted" : "danger"}>
+            Hermes: {hermesStatus?.status ?? "checking"}
+          </Badge>
           <Badge variant={online ? "success" : catalog?.openjarvis_status === "disabled" ? "muted" : "danger"}>
             OpenJarvis: {catalog?.openjarvis_status ?? "offline"}
           </Badge>
@@ -177,11 +261,135 @@ export function AgentCenter({
         </div>
       </div>
 
+      {/* Hermes Runtime & Curated Skills */}
+      <Card>
+        <CardHeader
+          title="Hermes Agent Runtime"
+          description={
+            hermesOnline
+              ? `Connected via DevOS proxy · ${hermesStatus?.endpoints_count ?? 0} API endpoints · model ${hermesStatus?.model_name ?? "configured"}`
+              : (hermesStatus?.detail ?? "Set HERMES_ENABLED=true and HERMES_API_KEY in .env, then run ./scripts/hermes start.")
+          }
+          action={
+            <Badge variant={activeRuntime === "hermes" ? "info" : "muted"}>
+              Active: {activeRuntime}
+            </Badge>
+          }
+        />
+        <CardBody className="space-y-4">
+          {pendingApproval ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs">
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase text-amber-300">
+                  Approval Required · Run {String(pendingApproval.run_id)}
+                </p>
+                <p className="truncate text-amber-100">
+                  {typeof pendingApproval.tool === "string"
+                    ? `Tool: ${pendingApproval.tool}`
+                    : "Hermes requested operator approval before proceeding."}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    void handleHermesApproval(
+                      String(pendingApproval.run_id),
+                      "once",
+                      typeof pendingApproval.approval_id === "string"
+                        ? pendingApproval.approval_id
+                        : undefined,
+                    )
+                  }
+                >
+                  Approve Once
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() =>
+                    void handleHermesApproval(
+                      String(pendingApproval.run_id),
+                      "deny",
+                      typeof pendingApproval.approval_id === "string"
+                        ? pendingApproval.approval_id
+                        : undefined,
+                    )
+                  }
+                >
+                  Deny
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <form onSubmit={handleHermesRun} className="flex flex-wrap items-center gap-2">
+            <Input
+              value={hermesPrompt}
+              onChange={(e) => setHermesPrompt(e.target.value)}
+              placeholder={
+                hermesOnline
+                  ? "Submit an autonomous task to Hermes Agent..."
+                  : "Enable and start Hermes (./scripts/hermes start) to submit runs"
+              }
+              disabled={!hermesOnline || hermesBusy}
+              className="min-w-[240px] flex-1"
+            />
+            <Button type="submit" disabled={!hermesOnline || hermesBusy || !hermesPrompt.trim()}>
+              <Send className="h-3.5 w-3.5" /> {hermesBusy ? "Starting..." : "Run in Hermes"}
+            </Button>
+            {hermesRunId ? (
+              <Button type="button" variant="danger" onClick={() => void handleHermesStop()}>
+                <Square className="h-3 w-3" /> Stop ({hermesRunState ?? "active"})
+              </Button>
+            ) : null}
+          </form>
+
+          {hermesRunError ? (
+            <p className="text-xs text-rose-300">{hermesRunError}</p>
+          ) : hermesRunId ? (
+            <p className="font-mono text-[11px] text-sky-300">
+              Latest run: {hermesRunId} · status: {hermesRunState ?? "queued"}
+            </p>
+          ) : null}
+
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8295A8]">
+                J.A.R.V.I.S. Skills ({hermesSkills?.count ?? 0})
+              </p>
+              <span className="font-mono text-[10px] text-[#8295A8]">
+                Source: {hermesSkills?.source ?? "loading"}
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {(hermesSkills?.skills ?? []).slice(0, 12).map((sk) => (
+                <div
+                  key={sk.name}
+                  className="rounded-lg border border-[#8295A8]/16 bg-[#0C1420]/75 px-3 py-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-xs text-[#EAF6FF]">{sk.name}</span>
+                    {sk.version ? (
+                      <span className="font-mono text-[10px] text-[#8295A8]">v{sk.version}</span>
+                    ) : null}
+                  </div>
+                  {sk.description ? (
+                    <p className="mt-1 line-clamp-2 text-[11px] text-[#8295A8]">{sk.description}</p>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
+        </CardBody>
+      </Card>
+
       <AgentNetwork
         agents={agents}
         events={agentEvents}
         selectedId={selectedId}
-        openjarvisOnline={online}
+        openjarvisOnline={hermesOnline || online}
+        activeRuntime={activeRuntime}
         onSelect={selectAgent}
       />
 

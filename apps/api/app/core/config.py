@@ -143,8 +143,18 @@ class Settings(BaseSettings):
     sandbox_docker_user: str = Field(default="65534:65534", alias="SANDBOX_DOCKER_USER")
     autonomous_apply_writes: bool = Field(default=True, alias="AUTONOMOUS_APPLY_WRITES")
 
-    # --- JARVIS Integration (OpenJarvis + shared Ollama + voice daemon) ---
+    # --- JARVIS Integration (Hermes primary + OpenJarvis legacy + shared Ollama + voice) ---
     web_port: int = Field(default=3100, alias="WEB_PORT")
+    jarvis_agent_runtime: str = Field(default="auto", alias="JARVIS_AGENT_RUNTIME")
+
+    hermes_enabled: bool = Field(default=False, alias="HERMES_ENABLED")
+    hermes_host: str = Field(default="127.0.0.1", alias="HERMES_HOST")
+    hermes_port: int = Field(default=8642, alias="HERMES_PORT")
+    hermes_base_url: str = Field(default="http://127.0.0.1:8642", alias="HERMES_BASE_URL")
+    hermes_api_key: str | None = Field(default=None, alias="HERMES_API_KEY")
+    hermes_timeout_seconds: int = Field(default=180, alias="HERMES_TIMEOUT_SECONDS")
+    hermes_default_model: str = Field(default="", alias="HERMES_DEFAULT_MODEL")
+
     openjarvis_enabled: bool = Field(default=False, alias="OPENJARVIS_ENABLED")
     openjarvis_host: str = Field(default="127.0.0.1", alias="OPENJARVIS_HOST")
     openjarvis_port: int = Field(default=8000, alias="OPENJARVIS_PORT")
@@ -201,6 +211,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OPENJARVIS_API_KEY is required when OPENJARVIS_ENABLED=true."
             )
+
+        # Derive HERMES_BASE_URL from host/port when not explicitly overridden.
+        if not self.hermes_base_url.strip() or (
+            "hermes_base_url" not in self.model_fields_set
+            and ("hermes_host" in self.model_fields_set or "hermes_port" in self.model_fields_set)
+        ):
+            self.hermes_base_url = f"http://{self.hermes_host}:{self.hermes_port}"
+
+        # Require HERMES_API_KEY whenever Hermes is enabled (fail-closed).
+        if self.hermes_enabled and not (self.hermes_api_key or "").strip():
+            raise ValueError("HERMES_API_KEY is required when HERMES_ENABLED=true.")
         return self
 
     @property
@@ -210,6 +231,14 @@ class Settings(BaseSettings):
     @property
     def anthropic_configured(self) -> bool:
         return bool(self.anthropic_api_key and self.anthropic_api_key.strip())
+
+    @property
+    def hermes_configured(self) -> bool:
+        return bool(
+            self.hermes_enabled
+            and self.hermes_base_url.strip()
+            and (self.hermes_api_key or "").strip()
+        )
 
     @property
     def openjarvis_configured(self) -> bool:
@@ -250,6 +279,8 @@ def validate_security_settings(settings: Settings) -> None:
         )
     if settings.openjarvis_enabled and not (settings.openjarvis_api_key or "").strip():
         raise RuntimeError("OPENJARVIS_API_KEY is required when OPENJARVIS_ENABLED=true.")
+    if settings.hermes_enabled and not (settings.hermes_api_key or "").strip():
+        raise RuntimeError("HERMES_API_KEY is required when HERMES_ENABLED=true.")
 
 
 @lru_cache

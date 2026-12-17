@@ -77,6 +77,7 @@ class VoiceEvent(BaseModel):
 class FeatureFlagsResponse(BaseModel):
     """Effective safe-by-default JARVIS feature flags."""
 
+    hermes_enabled: bool = False
     openjarvis_enabled: bool
     voice_enabled: bool
     voice_daemon_enabled: bool
@@ -184,6 +185,7 @@ class RuntimeHealthResponse(BaseModel):
 
     status: str  # ok | degraded | offline
     orb_state: AssistantOrbState
+    active_runtime: str = "unavailable"  # hermes | openjarvis | unavailable
     checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     active_model: str | None = None
     services: list[ServiceStatus] = Field(default_factory=list)

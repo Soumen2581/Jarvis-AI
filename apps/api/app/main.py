@@ -12,7 +12,9 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings, validate_security_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.redis import close_redis
+from app.integrations.hermes import close_shared_hermes_clients
 from app.integrations.openjarvis import close_shared_http_clients
+from app.services.agent_runtime import resolve_active_runtime_name
 from app.services.openjarvis_ws_relay import OpenJarvisWSRelay
 from app.services.system_health import prime_telemetry
 
@@ -27,7 +29,11 @@ async def lifespan(_app: FastAPI):
     validate_security_settings(cfg)
     prime_telemetry()
     ws_relay: OpenJarvisWSRelay | None = None
-    if cfg.openjarvis_configured and cfg.env.strip().lower() != "test":
+    if (
+        cfg.openjarvis_configured
+        and resolve_active_runtime_name(cfg) == "openjarvis"
+        and cfg.env.strip().lower() != "test"
+    ):
         ws_relay = OpenJarvisWSRelay(
             base_url=cfg.openjarvis_base_url,
             api_key=cfg.openjarvis_api_key or "",
@@ -37,6 +43,7 @@ async def lifespan(_app: FastAPI):
     yield
     if ws_relay is not None:
         await ws_relay.stop()
+    await close_shared_hermes_clients()
     await close_shared_http_clients()
     await close_redis()
     logger.info("devos_api_stopped")

@@ -341,6 +341,13 @@ export function CommandOverview({
                   </span>
                 )}
               </Badge>
+              {health?.active_runtime ? (
+                <Link href="/agents">
+                  <Badge variant={health.active_runtime === "hermes" ? "info" : "muted"}>
+                    Runtime: {health.active_runtime}
+                  </Badge>
+                </Link>
+              ) : null}
               {health?.active_model ? (
                 <Badge variant="violet">{health.active_model}</Badge>
               ) : (
@@ -378,8 +385,9 @@ export function CommandOverview({
                 />
               )}
               <p className="mt-1.5 max-w-xl text-sm text-slate-400">
-                Single control plane over DevOS, OpenJarvis orchestration, shared Ollama runtime,
-                and the desktop voice adapter. Every status below reflects live backend probes.
+                Single control plane over DevOS, Hermes agent execution (with OpenJarvis legacy
+                rollback), shared Ollama runtime, and voice. Every status below reflects live
+                backend probes.
               </p>
             </div>
 
@@ -434,7 +442,7 @@ export function CommandOverview({
         <Card className="lg:col-span-2">
           <CardHeader
             title="Runtime Services"
-            description="DevOS backend probes (browser never connects directly to OpenJarvis or Ollama)."
+            description="DevOS backend probes (browser never connects directly to Hermes, OpenJarvis, or Ollama)."
             action={
               <Badge variant={statusVariant(health?.status ?? "offline")}>
                 {health?.status ?? "offline"}

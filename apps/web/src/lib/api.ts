@@ -1045,6 +1045,46 @@ export const api = {
       const qs = params.toString();
       return `${API_URL}/api/v1/jarvis/stream${qs ? `?${qs}` : ""}`;
     },
+    hermes: {
+      status: () => request<HermesStatus>("/api/v1/jarvis/hermes/status"),
+      skills: () => request<HermesSkillsResponse>("/api/v1/jarvis/hermes/skills"),
+      createRun: (payload: {
+        input: string;
+        conversation_id?: string;
+        model?: string;
+        toolsets?: string[];
+        idempotency_key?: string;
+      }) =>
+        request<HermesRunResponse>("/api/v1/jarvis/hermes/runs", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }),
+      getRun: (runId: string) =>
+        request<HermesRunResponse>(`/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}`),
+      runEventsUrl: (runId: string) =>
+        `${API_URL}/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}/events`,
+      approve: (runId: string, choice: "once" | "session" | "always" | "deny", approvalId?: string) =>
+        request<Record<string, unknown>>(
+          `/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}/approval`,
+          {
+            method: "POST",
+            body: JSON.stringify({ choice, ...(approvalId ? { approval_id: approvalId } : {}) }),
+          },
+        ),
+      steer: (runId: string, message: string) =>
+        request<Record<string, unknown>>(
+          `/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}/steer`,
+          {
+            method: "POST",
+            body: JSON.stringify({ message }),
+          },
+        ),
+      stop: (runId: string) =>
+        request<Record<string, unknown>>(
+          `/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}/stop`,
+          { method: "POST" },
+        ),
+    },
   },
 };
 
@@ -1061,6 +1101,7 @@ export type AssistantOrbState =
   | "error";
 
 export type JarvisFeatureFlags = {
+  hermes_enabled?: boolean;
   openjarvis_enabled: boolean;
   voice_enabled: boolean;
   voice_daemon_enabled: boolean;
@@ -1100,11 +1141,49 @@ export type JarvisSystemTelemetry = {
 export type JarvisRuntimeHealth = {
   status: string;
   orb_state: AssistantOrbState;
+  active_runtime?: "hermes" | "openjarvis" | "unavailable" | string;
   checked_at: string;
   active_model: string | null;
   services: JarvisServiceStatus[];
   telemetry: JarvisSystemTelemetry;
   flags: JarvisFeatureFlags;
+};
+
+export type HermesStatus = {
+  enabled: boolean;
+  configured: boolean;
+  active_runtime: string;
+  configured_runtime: string;
+  status: string;
+  endpoint: string;
+  version?: string | null;
+  model_name?: string | null;
+  endpoints_count?: number;
+  features?: Record<string, unknown>;
+  detail?: string | null;
+};
+
+export type HermesSkill = {
+  name: string;
+  description: string;
+  source: string;
+  tags: string[];
+  version?: string | null;
+};
+
+export type HermesSkillsResponse = {
+  source: "hermes" | "local_curated" | string;
+  hermes_status: string;
+  count: number;
+  skills: HermesSkill[];
+  detail?: string | null;
+};
+
+export type HermesRunResponse = {
+  run_id?: string;
+  id?: string;
+  status?: string;
+  [key: string]: unknown;
 };
 
 export type JarvisDiscoveredModel = {

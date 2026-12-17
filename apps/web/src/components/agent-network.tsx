@@ -80,12 +80,14 @@ export function AgentNetwork({
   events,
   selectedId,
   openjarvisOnline,
+  activeRuntime,
   onSelect,
 }: {
   agents: JarvisAgent[];
   events: JarvisStreamEvent[];
   selectedId: string;
   openjarvisOnline: boolean;
+  activeRuntime?: string;
   onSelect: (id: string) => void;
 }) {
   const { orchestrator, specialists } = useMemo(() => {
@@ -96,6 +98,12 @@ export function AgentNetwork({
 
   if (agents.length === 0) return null;
 
+  const isHermes = activeRuntime === "hermes";
+  const runtimeLabel = isHermes
+    ? "Hermes Agent Runtime"
+    : activeRuntime === "openjarvis"
+      ? "OpenJarvis (Legacy)"
+      : "Agent Runtime (Standby)";
   const orchState = orchestrator ? resolveAgentState(orchestrator, events) : "blueprint";
   const orchStyle = stateStyle(orchState);
 
@@ -103,10 +111,10 @@ export function AgentNetwork({
     <Card>
       <CardHeader
         title="Agent Topology"
-        description="Interactive view of DevOS → Orchestrator → Specialist Agents → OpenJarvis MCP. Click any node to inspect or invoke."
+        description={`Interactive view of DevOS → ${runtimeLabel} → Specialists → MCP Hub. Click any node to inspect.`}
         action={
           <Badge variant={openjarvisOnline ? "success" : "muted"}>
-            {openjarvisOnline ? "Live Registry" : "Blueprint View"}
+            {openjarvisOnline ? `${isHermes ? "Hermes" : "Legacy"} Live` : "Blueprint View"}
           </Badge>
         }
       />
@@ -195,7 +203,7 @@ export function AgentNetwork({
             {/* MCP Hub */}
             <div className="rounded-lg border border-[#8295A8]/22 bg-[#0C1420]/85 px-4 py-2 text-center">
               <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#9275FF]">
-                OpenJarvis MCP Hub & Ollama
+                {isHermes ? "Hermes MCP Hub & Ollama" : "MCP Hub & Shared Ollama"}
               </p>
               <p className="text-[11px] text-[#8295A8]">
                 Single tool owner · Single shared inference daemon
