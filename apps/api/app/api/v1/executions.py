@@ -121,6 +121,13 @@ async def approve_execution(
     orchestrator: Orchestrator = Depends(get_orchestrator),
     principal: AuthPrincipal = Depends(require_operator),
 ) -> ExecutionDetail:
+    from app.core.config import get_settings
+
+    if not get_settings().autonomous_execution_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Autonomous execution is disabled (AUTONOMOUS_EXECUTION_ENABLED=false).",
+        )
     session = await execution_service.get_execution(db, execution_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Execution not found")

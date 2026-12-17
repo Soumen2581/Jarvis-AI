@@ -87,6 +87,7 @@ async def ingest_voice_event(
         payload,
         settings=settings,
         dispatch_transcript=_dispatch_to_assistant,
+        owner_user_id=str(principal.user_id) if principal.user_id is not None else None,
     )
 
 

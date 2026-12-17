@@ -1008,7 +1008,17 @@ export const api = {
         method: "POST",
         body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
       }),
-    streamUrl: () => `${API_URL}/api/v1/jarvis/stream`,
+    streamUrl: (after?: number | null, sseTicket?: string | null) => {
+      const params = new URLSearchParams();
+      if (typeof after === "number" && Number.isFinite(after) && after >= 0) {
+        params.set("after", String(after));
+      }
+      if (sseTicket) {
+        params.set("sse_ticket", sseTicket);
+      }
+      const qs = params.toString();
+      return `${API_URL}/api/v1/jarvis/stream${qs ? `?${qs}` : ""}`;
+    },
   },
 };
 

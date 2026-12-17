@@ -41,7 +41,7 @@ class ComputerAdapter(IntegrationAdapter):
         self.engine = engine or DisabledComputerEngine()
 
     def list_capabilities(self) -> list[IntegrationCapability]:
-        enabled = bool(self.settings.computer_enabled)
+        enabled = self.settings.effective_desktop_actions_enabled
         return [
             IntegrationCapability(
                 id="desktop_screenshot",
@@ -68,7 +68,7 @@ class ComputerAdapter(IntegrationAdapter):
 
     async def status(self, *, user_id: UUID | None = None) -> IntegrationStatus:
         del user_id
-        enabled = bool(self.settings.computer_enabled)
+        enabled = self.settings.effective_desktop_actions_enabled
         return IntegrationStatus(
             integration_id=self.id,
             kind=self.kind,
@@ -87,7 +87,7 @@ class ComputerAdapter(IntegrationAdapter):
         )
 
     async def invoke(self, request: IntegrationInvokeRequest) -> IntegrationInvokeResult:
-        if not self.settings.computer_enabled:
+        if not self.settings.effective_desktop_actions_enabled:
             return IntegrationInvokeResult(
                 ok=False,
                 executed=False,
@@ -154,7 +154,7 @@ class ComputerAdapter(IntegrationAdapter):
 
 def get_computer_engine() -> ComputerInteractionEngine:
     settings = get_settings()
-    if not settings.computer_enabled:
+    if not settings.effective_desktop_actions_enabled:
         return DisabledComputerEngine()
     # No privileged desktop backend ships in Phase 6.
     return DisabledComputerEngine()

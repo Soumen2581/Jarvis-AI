@@ -11,7 +11,15 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.ai.registry import CAP_CHAT, CAP_CODE, CAP_JSON, CAP_REASONING, ModelSpec, TaskClass
+from app.ai.registry import (
+    CAP_CHAT,
+    CAP_CODE,
+    CAP_JSON,
+    CAP_REASONING,
+    ModelRegistry,
+    ModelSpec,
+    TaskClass,
+)
 from app.core.config import Settings, get_settings
 from app.integrations.openjarvis import OllamaHealthClient, OpenJarvisClient, OpenJarvisError
 from app.schemas.jarvis_platform import RoutingTier
@@ -26,7 +34,8 @@ class DiscoveredModel(BaseModel):
     parameter_size: str | None = None
     quantization_level: str | None = None
     owned_by: str | None = None
-    is_local: bool = True
+    is_local: bool = False
+    context_window: int | None = None
     estimated_billions: float | None = None
 
 
@@ -153,19 +162,30 @@ def resolve_tier_model(
     return sorted_models[mid].id
 
 
-def build_local_model_spec(model_id: str, tier: RoutingTier) -> ModelSpec:
-    """Tag confirmed local Ollama/OpenJarvis models with zero marginal cost (Decision D10)."""
+_DEFAULT_LOCAL_CONTEXT_WINDOW = 8_192
+_MAX_LOCAL_CONTEXT_WINDOW = 16_384
+
+
+def build_local_model_spec(
+    model_id: str,
+    tier: RoutingTier,
+    *,
+    context_window: int | None = None,
+) -> ModelSpec:
+    """Tag confirmed local Ollama/OpenJarvis models with zero marginal cost (D10 / D15)."""
     perf = {"fast": "economy", "standard": "standard", "reasoning": "strong"}[tier.value]
     caps = [CAP_CHAT, CAP_JSON]
     if tier in (RoutingTier.STANDARD, RoutingTier.REASONING):
         caps.append(CAP_CODE)
     if tier == RoutingTier.REASONING:
         caps.append(CAP_REASONING)
+    raw_ctx = context_window if (context_window and context_window > 0) else _DEFAULT_LOCAL_CONTEXT_WINDOW
+    capped_ctx = min(raw_ctx, _MAX_LOCAL_CONTEXT_WINDOW)
     return ModelSpec(
         provider="openjarvis",
         model=model_id,
         capabilities=caps,
-        context_window=32_768,
+        context_window=capped_ctx,
         input_price_per_1k=0.0,
         output_price_per_1k=0.0,
         latency_tier="fast" if tier == RoutingTier.FAST else "standard",
@@ -183,8 +203,39 @@ def build_local_model_spec(model_id: str, tier: RoutingTier) -> ModelSpec:
             ),
         ],
         pricing_source="local_ollama_zero_marginal",
-        notes="Local model served via OpenJarvis -> Ollama (zero marginal API cost).",
+        notes="Local model confirmed in Ollama /api/tags (zero marginal API cost).",
     )
+
+
+def _infer_tier_for_model(m: DiscoveredModel) -> RoutingTier:
+    size = m.estimated_billions
+    if size is not None:
+        if size <= 1.5:
+            return RoutingTier.FAST
+        if size >= 7.0:
+            return RoutingTier.REASONING
+    if any(k in m.id.lower() for k in ("r1", "reason", "think", "coder")):
+        return RoutingTier.REASONING
+    return RoutingTier.STANDARD
+
+
+def sync_local_models_to_registry(
+    models: list[DiscoveredModel],
+    registry: ModelRegistry,
+) -> int:
+    """Register only Ollama-confirmed local chat models with zero-marginal-cost specs (D15)."""
+    count = 0
+    for m in models:
+        if not m.is_local or _is_embedding_model(m.id):
+            continue
+        spec = build_local_model_spec(
+            m.id,
+            _infer_tier_for_model(m),
+            context_window=m.context_window,
+        )
+        registry.register(spec)
+        count += 1
+    return count
 
 
 async def discover_models(
@@ -192,6 +243,7 @@ async def discover_models(
     settings: Settings | None = None,
     openjarvis_client: OpenJarvisClient | None = None,
     ollama_client: OllamaHealthClient | None = None,
+    registry: ModelRegistry | None = None,
 ) -> ModelCatalogResponse:
     cfg = settings or get_settings()
     merged: dict[str, DiscoveredModel] = {}
@@ -208,7 +260,8 @@ async def discover_models(
                     id=m.id,
                     source="openjarvis",
                     owned_by=m.owned_by,
-                    is_local=(m.owned_by in (None, "", "ollama", "local", "openjarvis", "mlx")),
+                    # Fail-closed (D15): only mark local once confirmed in Ollama /api/tags.
+                    is_local=False,
                     estimated_billions=estimate_param_billions(m.id),
                 )
         except OpenJarvisError as exc:
@@ -226,6 +279,7 @@ async def discover_models(
         for t in tags:
             existing = merged.get(t.name)
             est = estimate_param_billions(t.name, t.parameter_size)
+            ctx_win = await oc.get_model_context_window(t.name)
             if existing is not None:
                 existing.source = "both"
                 existing.running = t.name in running_set
@@ -234,6 +288,7 @@ async def discover_models(
                 existing.parameter_size = t.parameter_size
                 existing.quantization_level = t.quantization_level
                 existing.is_local = True
+                existing.context_window = ctx_win
                 existing.estimated_billions = est
             else:
                 merged[t.name] = DiscoveredModel(
@@ -246,6 +301,7 @@ async def discover_models(
                     quantization_level=t.quantization_level,
                     owned_by="ollama",
                     is_local=True,
+                    context_window=ctx_win,
                     estimated_billions=est,
                 )
     except Exception as exc:  # noqa: BLE001
@@ -253,6 +309,8 @@ async def discover_models(
 
     active_model = running_models[0] if running_models else (cfg.openjarvis_default_model.strip() or None)
     model_list = sorted(merged.values(), key=lambda m: (not m.running, m.size_bytes or 0, m.id))
+    if registry is not None:
+        sync_local_models_to_registry(model_list, registry)
     tcfg = get_tier_routing_config(cfg)
     resolved: dict[str, Any] = {
         t.value: resolve_tier_model(

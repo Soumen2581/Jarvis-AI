@@ -18,6 +18,14 @@ from typing import Any
 
 from app.schemas.jarvis_platform import AssistantOrbState
 
+_OPERATOR_ONLY_EVENTS = frozenset(
+    {
+        "voice.transcription_completed",
+        "voice.transcription_started",
+        "voice.error",
+    }
+)
+
 
 @dataclass(frozen=True)
 class HubEvent:
@@ -25,10 +33,21 @@ class HubEvent:
     event: str
     data: dict[str, Any]
     timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
+    visibility: str = "all"  # "all" | "operator"
+    owner_user_id: str | None = None
 
     def to_sse(self) -> str:
         payload = json.dumps({"id": self.id, "timestamp": self.timestamp, **self.data})
         return f"id: {self.id}\nevent: {self.event}\ndata: {payload}\n\n"
+
+    def visible_to(self, *, role: str, user_id: str | None) -> bool:
+        if self.visibility == "operator" and role != "operator":
+            return False
+        return not (
+            self.owner_user_id is not None
+            and user_id is not None
+            and self.owner_user_id != user_id
+        )
 
 
 class JarvisEventHub:
@@ -43,9 +62,25 @@ class JarvisEventHub:
         self.active_conversation_id: str | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
 
-    def publish(self, event: str, data: dict[str, Any] | None = None) -> HubEvent:
+    def publish(
+        self,
+        event: str,
+        data: dict[str, Any] | None = None,
+        *,
+        visibility: str | None = None,
+        owner_user_id: str | None = None,
+    ) -> HubEvent:
         self._seq += 1
-        item = HubEvent(id=self._seq, event=event, data=dict(data or {}))
+        eff_visibility = visibility or (
+            "operator" if event in _OPERATOR_ONLY_EVENTS else "all"
+        )
+        item = HubEvent(
+            id=self._seq,
+            event=event,
+            data=dict(data or {}),
+            visibility=eff_visibility,
+            owner_user_id=owner_user_id,
+        )
         self._history.append(item)
         for queue in list(self._subscribers):
             if queue.full():
@@ -116,6 +151,8 @@ class JarvisEventHub:
         *,
         last_event_id: int | None = None,
         heartbeat_seconds: float = 15.0,
+        principal_role: str = "operator",
+        principal_user_id: str | None = None,
     ) -> AsyncIterator[str]:
         queue: asyncio.Queue[HubEvent] = asyncio.Queue(maxsize=64)
         self._subscribers.add(queue)
@@ -128,11 +165,13 @@ class JarvisEventHub:
             )
             yield snapshot.to_sse()
             for missed in self.replay_since(last_event_id):
-                yield missed.to_sse()
+                if missed.visible_to(role=principal_role, user_id=principal_user_id):
+                    yield missed.to_sse()
             while True:
                 try:
                     item = await asyncio.wait_for(queue.get(), timeout=heartbeat_seconds)
-                    yield item.to_sse()
+                    if item.visible_to(role=principal_role, user_id=principal_user_id):
+                        yield item.to_sse()
                 except TimeoutError:
                     yield ": heartbeat\n\n"
         finally:

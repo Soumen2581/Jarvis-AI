@@ -188,7 +188,7 @@
 
 ### P0 — Security, Safety & Correctness Blockers (Must Complete Before Enabling Live Runtimes)
 
-- [ ] **P0-1. Lock down network bindings & auth defaults (D11)**
+- [x] **P0-1. Lock down network bindings & auth defaults (D11)**
   - Change default `API_HOST` to `127.0.0.1` in `config.py` and `.env.example`; bind `docker-compose.yml` ports to `127.0.0.1:`.
   - Add startup guard rejecting default `DEVOS_SECRET_KEY` when `DEVOS_ENV != "development"` or `DEVOS_AUTH_REQUIRED=true`.
   - Require non-empty `OPENJARVIS_API_KEY` when `OPENJARVIS_ENABLED=true`.
@@ -196,34 +196,34 @@
   - Add `http://127.0.0.1:3100` to default `API_CORS_ORIGINS`.
   - *Acceptance criteria:* Unit tests confirm (a) startup raises on default secret with `DEVOS_AUTH_REQUIRED=true`, (b) `OPENJARVIS_ENABLED=true` without key fails validation, (c) `GET /api/v1/projects?access_token=...` returns `401`, (d) `docker-compose.yml` has zero bare `0.0.0.0` port mappings.
 
-- [ ] **P0-2. Fix `scripts/devos up` port collision & Docker topology (D12)**
+- [x] **P0-2. Fix `scripts/devos up` port collision & Docker topology (D12)**
   - Change `scripts/devos up` to start `postgres redis` only; add `up-all` for full stack.
   - Parameterize `REDIS_PORT` and `WEB_PORT` in `docker-compose.yml`; derive `OPENJARVIS_BASE_URL` from `OPENJARVIS_HOST`/`OPENJARVIS_PORT` unless explicitly set.
   - Replace `parents[4]` in `tool_policy.py` with configurable `OPENJARVIS_MCP_CONFIG_PATH` (defaulting to repo-relative path).
   - *Acceptance criteria:* Running `scripts/devos up && scripts/devos api && scripts/devos web` succeeds with zero port conflicts on `8100`/`3100`; `read_mcp_server_config()` works from inside `/app` with `OPENJARVIS_MCP_CONFIG_PATH` set.
 
-- [ ] **P0-3. Wire `/api/v1/compat/v1/chat/completions` through `AssistantService` (D4, D14, C5)**
+- [x] **P0-3. Wire `/api/v1/compat/v1/chat/completions` through `AssistantService` (D4, D14, C5)**
   - Route completions through `AssistantService` (with `ContextAssembler`, `HybridIntentRouter`, and `conversations` persistence) instead of calling `ModelRouter` directly.
   - Bound request/message sizes (`max_length`), sanitize upstream error strings (no raw `str(exc)` leakage), and handle or explicitly reject `payload.tools` with `422` until tool-calling passthrough is supported.
   - *Acceptance criteria:* Integration test sends a non-streaming and streaming request to `/api/v1/compat/v1/chat/completions` and verifies rows are persisted in `conversations`/`conversation_messages`, oversized payloads return `422`, and upstream errors return generic safe messages.
 
-- [ ] **P0-4. Enforce feature flags & eliminate false-safety defaults (D16)**
+- [x] **P0-4. Enforce feature flags & eliminate false-safety defaults (D16)**
   - Enforce `DESKTOP_ACTIONS_ENABLED` (gating/aliasing `COMPUTER_INTEGRATION_ENABLED`) and `AUTONOMOUS_EXECUTION_ENABLED` (gating `AUTONOMOUS_APPLY_WRITES` and autonomous execution routes).
   - *Acceptance criteria:* Tests prove autonomous write/execution and desktop actions are rejected with `403`/`503` when their flags are `false`, regardless of legacy `AUTONOMOUS_APPLY_WRITES`.
 
-- [ ] **P0-5. Enforce tool permissions & remove wildcard/regex bypass (C1, D16)**
+- [x] **P0-5. Enforce tool permissions & remove wildcard/regex bypass (C1, D16)**
   - Replace name-regex-only `tool_policy.py` with an explicit allow-list/manifest mapped to DevOS `ToolRisk`; reclassify `fetch` as `external_side_effect` (operator + approval).
   - Call `can_execute_tool()` on every tool/agent execution path; remove `tools: ["*"]` from `orchestrator_agent`.
   - Keep OpenJarvis MCP write/external tools disabled until the pause/approve/resume callback (C1) is implemented.
   - *Acceptance criteria:* Unit tests confirm `viewer` cannot execute `fetch` or unknown tools, unknown tools default to approval-required, `shell`/`bash`/`exec` are unconditionally blocked, and `can_execute_tool()` is covered by an execution-path test.
 
-- [ ] **P0-6. Scope SSE stream visibility & fix frontend SSE auth/replay (C7, D16)**
+- [x] **P0-6. Scope SSE stream visibility & fix frontend SSE auth/replay (C7, D16)**
   - Do not broadcast raw `voice.transcription_completed` or operator-private payloads to `viewer` or cross-user subscribers on `/api/v1/jarvis/stream`.
   - Support authenticated `EventSource` (`HttpOnly; SameSite=Lax` cookie or short-lived SSE ticket) in `api.jarvis.streamUrl()` and `useJarvisStream`.
   - Track `lastEventId` in `useJarvisStream` and pass `?after=<id>` on reconnect.
   - *Acceptance criteria:* With `DEVOS_AUTH_REQUIRED=true`, authenticated browser connects to `/api/v1/jarvis/stream` with `200`, reconnect replays missed events without duplicates, and a `viewer` subscriber does not receive an operator's transcript event.
 
-- [ ] **P0-7. Fail-closed `is_local` pricing & wire `build_local_model_spec()` (D10, D15, C4)**
+- [x] **P0-7. Fail-closed `is_local` pricing & wire `build_local_model_spec()` (D10, D15, C4)**
   - Set `is_local=True` **only** when the exact model ID is present in Ollama `GET /api/tags` (not on `owned_by in (None, "", "openjarvis")`).
   - Register confirmed local models into `ModelRegistry` with `build_local_model_spec()` and real `context_window` (from `/api/show`, capped for 16 GB RAM).
   - *Acceptance criteria:* Test with a mocked OpenJarvis cloud model (`owned_by="openjarvis"`, absent from Ollama `/api/tags`) confirms `pricing_unknown=True` (conservative cap applied); test with an Ollama-confirmed model confirms `pricing_source="local_ollama_zero_marginal"` (`$0.00`).

@@ -78,7 +78,11 @@ async def test_auth_and_rbac_on_jarvis_endpoints():
 @pytest.mark.asyncio
 async def test_graceful_degradation_when_openjarvis_is_offline():
     get_event_hub().reset()
-    enabled = Settings(OPENJARVIS_ENABLED=True, OPENJARVIS_BASE_URL="http://127.0.0.1:8000")
+    enabled = Settings(
+        OPENJARVIS_ENABLED=True,
+        OPENJARVIS_API_KEY="test-oj-key",
+        OPENJARVIS_BASE_URL="http://127.0.0.1:8000",
+    )
 
     def boom(_req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")

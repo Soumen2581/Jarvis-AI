@@ -6,6 +6,8 @@ CORS is NOT authentication. Sensitive routes require a Bearer API token
 
 from __future__ import annotations
 
+import secrets
+import time
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
@@ -105,12 +107,41 @@ def _extract_bearer(authorization: str | None) -> str | None:
     return value.strip()
 
 
+# Short-lived, single-use in-memory SSE tickets (ticket -> (principal, expires_monotonic)).
+_SSE_TICKETS: dict[str, tuple[AuthPrincipal, float]] = {}
+_SSE_TICKET_TTL_SECONDS = 60.0
+
+
+def issue_sse_ticket(principal: AuthPrincipal, *, ttl_seconds: float = _SSE_TICKET_TTL_SECONDS) -> str:
+    """Issue a short-lived single-use ticket for EventSource /stream connections."""
+    now = time.monotonic()
+    expired = [k for k, (_, exp) in _SSE_TICKETS.items() if exp <= now]
+    for k in expired:
+        _SSE_TICKETS.pop(k, None)
+    ticket = secrets.token_urlsafe(32)
+    _SSE_TICKETS[ticket] = (principal, now + ttl_seconds)
+    return ticket
+
+
+def consume_sse_ticket(ticket: str | None) -> AuthPrincipal | None:
+    if not ticket:
+        return None
+    entry = _SSE_TICKETS.pop(ticket.strip(), None)
+    if entry is None:
+        return None
+    principal, expires_at = entry
+    if time.monotonic() > expires_at:
+        return None
+    return principal
+
+
 async def get_current_principal(
     request: Request,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     authorization: Annotated[str | None, Header()] = None,
     access_token: Annotated[str | None, Query(alias="access_token")] = None,
+    sse_ticket: Annotated[str | None, Query(alias="sse_ticket")] = None,
     devos_token: Annotated[str | None, Cookie(alias="devos_token")] = None,
 ) -> AuthPrincipal:
     if not settings.auth_required:
@@ -121,11 +152,14 @@ async def get_current_principal(
             auth_source="disabled",
         )
 
-    raw = _extract_bearer(authorization) or access_token or devos_token
-    # SSE EventSource cannot set headers — allow access_token query only on stream paths
-    if access_token and not str(request.url.path).endswith("/stream"):
-        # Still accept for convenience but prefer Bearer; allowed for all if present
-        pass
+    is_stream = str(request.url.path).endswith("/stream")
+    if is_stream and sse_ticket:
+        ticket_principal = consume_sse_ticket(sse_ticket)
+        if ticket_principal is not None:
+            return ticket_principal
+
+    # Reject ?access_token= on non-/stream endpoints to prevent leaking tokens in logs/history (D11).
+    raw = _extract_bearer(authorization) or (access_token if is_stream else None) or devos_token
 
     principal = await resolve_principal(raw, db, settings)
     if principal is None:

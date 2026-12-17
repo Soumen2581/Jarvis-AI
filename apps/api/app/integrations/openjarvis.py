@@ -409,3 +409,26 @@ class OllamaHealthClient:
             if isinstance(entry, dict) and entry.get("name"):
                 names.append(str(entry["name"]))
         return names
+
+    async def get_model_context_window(self, name: str) -> int | None:
+        """Read-only metadata probe (POST /api/show) returning model context length if exposed."""
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.host,
+                timeout=httpx.Timeout(self.timeout_seconds),
+                transport=self._transport,
+            ) as client:
+                response = await client.post("/api/show", json={"name": name})
+                if response.status_code >= 400:
+                    return None
+                payload = response.json()
+        except Exception:  # noqa: BLE001
+            return None
+        if not isinstance(payload, dict):
+            return None
+        model_info = payload.get("model_info")
+        if isinstance(model_info, dict):
+            for key, val in model_info.items():
+                if key.endswith(".context_length") and isinstance(val, int) and val > 0:
+                    return val
+        return None

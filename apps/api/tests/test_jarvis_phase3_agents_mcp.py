@@ -239,7 +239,11 @@ async def test_agents_mcp_traces_endpoints_disabled_and_enabled():
             )
         return httpx.Response(404)
 
-    enabled_settings = Settings(OPENJARVIS_ENABLED=True, OPENJARVIS_BASE_URL="http://127.0.0.1:8000")
+    enabled_settings = Settings(
+        OPENJARVIS_ENABLED=True,
+        OPENJARVIS_API_KEY="test-oj-key",
+        OPENJARVIS_BASE_URL="http://127.0.0.1:8000",
+    )
     mock_client = OpenJarvisClient(
         base_url="http://127.0.0.1:8000", transport=httpx.MockTransport(handler)
     )

@@ -9,7 +9,7 @@ from sqlalchemy.exc import OperationalError
 
 from app import __version__
 from app.api.v1.router import api_router
-from app.core.config import get_settings
+from app.core.config import get_settings, validate_security_settings
 from app.core.logging import configure_logging, get_logger
 from app.db.redis import close_redis
 
@@ -20,6 +20,7 @@ logger = get_logger("devos.api")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_security_settings(get_settings())
     logger.info("devos_api_starting", version=__version__, env=settings.env)
     yield
     await close_redis()

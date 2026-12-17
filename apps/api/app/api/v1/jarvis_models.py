@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
+from app.ai.router import ModelRouter, get_model_router
 from app.core.auth import AuthPrincipal, get_current_principal, require_operator
 from app.schemas.jarvis_platform import RoutingTier
 from app.services.complexity import classify_complexity
@@ -43,8 +44,9 @@ class ClassifyResponse(BaseModel):
 @router.get("", response_model=ModelCatalogResponse)
 async def list_jarvis_models(
     _principal: AuthPrincipal = Depends(get_current_principal),
+    model_router: ModelRouter = Depends(get_model_router),
 ) -> ModelCatalogResponse:
-    return await discover_models()
+    return await discover_models(registry=model_router.registry)
 
 
 @router.get("/routing", response_model=TierRoutingConfig)

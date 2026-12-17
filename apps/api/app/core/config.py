@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -35,10 +35,10 @@ class Settings(BaseSettings):
     api_token: str | None = Field(default=None, alias="DEVOS_API_TOKEN")
     api_tokens: str | None = Field(default=None, alias="DEVOS_API_TOKENS")
 
-    api_host: str = Field(default="0.0.0.0", alias="API_HOST")
+    api_host: str = Field(default="127.0.0.1", alias="API_HOST")
     api_port: int = Field(default=8100, alias="API_PORT")
     api_cors_origins: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["http://localhost:3100"],
+        default_factory=lambda: ["http://localhost:3100", "http://127.0.0.1:3100"],
         alias="API_CORS_ORIGINS",
     )
 
@@ -153,6 +153,7 @@ class Settings(BaseSettings):
         alias="OPENJARVIS_BASE_URL",
     )
     openjarvis_api_key: str | None = Field(default=None, alias="OPENJARVIS_API_KEY")
+    openjarvis_mcp_config_path: str = Field(default="", alias="OPENJARVIS_MCP_CONFIG_PATH")
     openjarvis_timeout_seconds: int = Field(default=120, alias="OPENJARVIS_TIMEOUT_SECONDS")
     openjarvis_default_model: str = Field(default="", alias="OPENJARVIS_DEFAULT_MODEL")
 
@@ -178,6 +179,25 @@ class Settings(BaseSettings):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
 
+    @model_validator(mode="after")
+    def _validate_openjarvis_settings(self) -> "Settings":
+        # Derive OPENJARVIS_BASE_URL from host/port when not explicitly overridden (D12).
+        if not self.openjarvis_base_url.strip() or (
+            "openjarvis_base_url" not in self.model_fields_set
+            and (
+                "openjarvis_host" in self.model_fields_set
+                or "openjarvis_port" in self.model_fields_set
+            )
+        ):
+            self.openjarvis_base_url = f"http://{self.openjarvis_host}:{self.openjarvis_port}"
+
+        # Require OPENJARVIS_API_KEY whenever OpenJarvis is enabled (D11).
+        if self.openjarvis_enabled and not (self.openjarvis_api_key or "").strip():
+            raise ValueError(
+                "OPENJARVIS_API_KEY is required when OPENJARVIS_ENABLED=true."
+            )
+        return self
+
     @property
     def openai_configured(self) -> bool:
         return bool(self.openai_api_key and self.openai_api_key.strip())
@@ -188,7 +208,16 @@ class Settings(BaseSettings):
 
     @property
     def openjarvis_configured(self) -> bool:
-        return bool(self.openjarvis_enabled and self.openjarvis_base_url.strip())
+        return bool(
+            self.openjarvis_enabled
+            and self.openjarvis_base_url.strip()
+            and (self.openjarvis_api_key or "").strip()
+        )
+
+    @property
+    def effective_desktop_actions_enabled(self) -> bool:
+        """DESKTOP_ACTIONS_ENABLED gates desktop control (supersedes COMPUTER_INTEGRATION_ENABLED)."""
+        return bool(self.desktop_actions_enabled)
 
     @property
     def normalized_ollama_host(self) -> str:
@@ -198,6 +227,24 @@ class Settings(BaseSettings):
         if "://" not in raw:
             return f"http://{raw}"
         return raw
+
+
+_WEAK_SECRET_KEYS = frozenset(
+    {"", "dev-only-change-me", "change-me-in-production", "changeme", "secret"}
+)
+
+
+def validate_security_settings(settings: Settings) -> None:
+    """Fail-closed startup guard for security-sensitive configuration (D11)."""
+    if (
+        settings.auth_required or settings.env.strip().lower() not in {"development", "test"}
+    ) and settings.secret_key.strip() in _WEAK_SECRET_KEYS:
+        raise RuntimeError(
+            "Refusing to start with default/weak DEVOS_SECRET_KEY when "
+            "DEVOS_AUTH_REQUIRED=true or DEVOS_ENV is not development/test."
+        )
+    if settings.openjarvis_enabled and not (settings.openjarvis_api_key or "").strip():
+        raise RuntimeError("OPENJARVIS_API_KEY is required when OPENJARVIS_ENABLED=true.")
 
 
 @lru_cache

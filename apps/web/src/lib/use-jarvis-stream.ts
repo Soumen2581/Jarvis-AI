@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type AssistantOrbState } from "@/lib/api";
 
 export function useReducedMotion(): boolean {
@@ -31,6 +31,7 @@ export function useJarvisStream(initialState: AssistantOrbState = "initializing"
   const [audioLevel, setAudioLevel] = useState(0);
   const [detail, setDetail] = useState<string | null>(null);
   const [recentEvents, setRecentEvents] = useState<JarvisStreamEvent[]>([]);
+  const lastEventIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     let closed = false;
@@ -41,7 +42,9 @@ export function useJarvisStream(initialState: AssistantOrbState = "initializing"
     const connect = () => {
       if (closed) return;
       try {
-        source = new EventSource(api.jarvis.streamUrl());
+        source = new EventSource(api.jarvis.streamUrl(lastEventIdRef.current), {
+          withCredentials: true,
+        });
       } catch {
         setConnected(false);
         return;
@@ -73,13 +76,22 @@ export function useJarvisStream(initialState: AssistantOrbState = "initializing"
         const msg = ev as MessageEvent<string>;
         try {
           const parsed = JSON.parse(msg.data) as Record<string, unknown>;
+          const evId = Number(msg.lastEventId || parsed.id || Date.now());
+          if (Number.isFinite(evId) && (lastEventIdRef.current === null || evId > lastEventIdRef.current)) {
+            lastEventIdRef.current = evId;
+          }
           const item: JarvisStreamEvent = {
-            id: Number(parsed.id ?? Date.now()),
+            id: evId,
             event: eventName,
             timestamp: String(parsed.timestamp ?? new Date().toISOString()),
             ...parsed,
           };
-          setRecentEvents((prev) => [item, ...prev].slice(0, 20));
+          setRecentEvents((prev) => {
+            if (prev.some((existing) => existing.id === item.id && existing.event === item.event)) {
+              return prev;
+            }
+            return [item, ...prev].slice(0, 20);
+          });
         } catch {
           // ignore malformed payload
         }

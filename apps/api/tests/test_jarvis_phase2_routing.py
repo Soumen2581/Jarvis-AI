@@ -9,8 +9,12 @@ import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from types import SimpleNamespace
+from uuid import uuid4
+
 from app.ai.base import LLMMessage, LLMProvider, LLMResponse, LLMUsage
 from app.ai.router import ModelRouter, get_model_router
+from app.api.v1.compat import get_compat_assistant_service
 from app.core.config import Settings
 from app.integrations.openjarvis import OllamaHealthClient, OpenJarvisClient
 from app.main import app
@@ -61,6 +65,7 @@ class _FakeStreamingProvider(LLMProvider):
 def _settings(**overrides) -> Settings:
     base = {
         "OPENJARVIS_ENABLED": True,
+        "OPENJARVIS_API_KEY": "test-oj-key",
         "OPENJARVIS_BASE_URL": "http://127.0.0.1:8000",
         "OPENJARVIS_DEFAULT_MODEL": "",
         "OLLAMA_HOST": "http://127.0.0.1:11434",
@@ -149,7 +154,9 @@ async def test_discover_models_merges_openjarvis_and_ollama():
                     ]
                 },
             )
-        return httpx.Response(200, json={"models": [{"name": "gemma4:e2b"}]})
+        if req.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": [{"name": "gemma4:e2b"}]})
+        return httpx.Response(200, json={"model_info": {"gemma.context_length": 8192}})
 
     catalog = await discover_models(
         settings=_settings(),
@@ -209,23 +216,62 @@ async def test_router_complete_stream_and_cancel():
     assert got == ["x"]
 
 
+class _FakeAssistantService:
+    def __init__(self, reply: str = "Hi there!", *, fail: bool = False) -> None:
+        self.reply = reply
+        self.fail = fail
+        self.conversations: list[SimpleNamespace] = []
+        self.messages: list[dict] = []
+
+    async def list_conversations(self, **_kwargs):
+        return list(self.conversations)
+
+    async def create_conversation(self, *, user_id=None, title=None, channel="voice", **_kwargs):
+        conv = SimpleNamespace(id=uuid4(), user_id=user_id, title=title, channel=channel)
+        self.conversations.append(conv)
+        return conv
+
+    async def post_message(self, conversation_id, *, text, **kwargs):
+        if self.fail:
+            raise RuntimeError("secret internal stack trace token=xyz")
+        self.messages.append({"conversation_id": conversation_id, "text": text, **kwargs})
+        return {
+            "conversation_id": str(conversation_id),
+            "content": self.reply,
+            "model": "qwen3.5:0.8b",
+            "status": "completed",
+            "usage": {"tokens_in": 4, "tokens_out": 2},
+        }
+
+    async def stream_message(self, conversation_id, *, text, **kwargs):
+        if self.fail:
+            raise RuntimeError("secret internal stream error token=xyz")
+        self.messages.append({"conversation_id": conversation_id, "text": text, **kwargs})
+        yield {"event": "status", "data": {"phase": "accepted"}}
+        yield {"event": "message", "data": {"content": self.reply, "status": "completed"}}
+        yield {"event": "done", "data": {"ok": True}}
+
+
 @pytest.mark.asyncio
 async def test_compat_endpoints_sync_stream_and_unconfigured():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        # Unconfigured -> 503
-        r_unconf = await ac.post(
-            "/api/v1/compat/v1/chat/completions",
-            json={"model": "devos-assistant", "messages": [{"role": "user", "content": "hi"}]},
-        )
-        assert r_unconf.status_code == 503
+    fake_assistant = _FakeAssistantService("Hi there!")
+    app.dependency_overrides[get_compat_assistant_service] = lambda: fake_assistant
+    try:
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            # Unconfigured -> 503
+            r_unconf = await ac.post(
+                "/api/v1/compat/v1/chat/completions",
+                json={"model": "devos-assistant", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert r_unconf.status_code == 503
 
-        # With mocked provider
-        s = _settings(OPENJARVIS_DEFAULT_MODEL="qwen3.5:0.8b")
-        fake_router = ModelRouter(settings=s)
-        fake_router.register_provider("openjarvis", _FakeStreamingProvider(["Hi ", "there!"]))
-        app.dependency_overrides[get_model_router] = lambda: fake_router
-        try:
+            # With mocked provider + AssistantService
+            s = _settings(OPENJARVIS_DEFAULT_MODEL="qwen3.5:0.8b")
+            fake_router = ModelRouter(settings=s)
+            fake_router.register_provider("openjarvis", _FakeStreamingProvider(["Hi ", "there!"]))
+            app.dependency_overrides[get_model_router] = lambda: fake_router
+
             r_sync = await ac.post(
                 "/api/v1/compat/v1/chat/completions",
                 json={"model": "devos-assistant", "messages": [{"role": "user", "content": "hi"}]},
@@ -234,6 +280,8 @@ async def test_compat_endpoints_sync_stream_and_unconfigured():
             body = r_sync.json()
             assert body["choices"][0]["message"]["content"] == "Hi there!"
             assert body["complexity"]["tier"] == "fast"
+            assert body["conversation_id"] == str(fake_assistant.conversations[0].id)
+            assert len(fake_assistant.messages) == 1
 
             r_stream = await ac.post(
                 "/api/v1/compat/v1/chat/completions",
@@ -245,9 +293,10 @@ async def test_compat_endpoints_sync_stream_and_unconfigured():
             )
             assert r_stream.status_code == 200
             assert "data: [DONE]" in r_stream.text
-            assert "Hi " in r_stream.text
-        finally:
-            app.dependency_overrides.clear()
+            assert "Hi there!" in r_stream.text
+            assert len(fake_assistant.messages) == 2
+    finally:
+        app.dependency_overrides.clear()
 
 
 @pytest.mark.asyncio

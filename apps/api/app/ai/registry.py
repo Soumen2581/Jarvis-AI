@@ -246,6 +246,14 @@ class ModelRegistry:
                 return s
         return None
 
+    def register(self, spec: ModelSpec) -> None:
+        """Upsert a ModelSpec into the in-memory registry (e.g. confirmed local Ollama)."""
+        for i, existing in enumerate(self._specs):
+            if existing.provider == spec.provider and existing.model == spec.model:
+                self._specs[i] = spec
+                return
+        self._specs.append(spec)
+
     def find(
         self,
         *,

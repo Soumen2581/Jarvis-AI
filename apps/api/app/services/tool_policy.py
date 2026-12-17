@@ -1,144 +1,124 @@
 """MCP & OpenJarvis tool permission overlay (DevOS control plane).
 
 OpenJarvis owns all MCP server connections and lifecycle. DevOS does NOT open
-duplicate MCP connections; it layers risk classification, permission checks,
-and approval requirements onto discovered tools.
+duplicate MCP connections; it layers an explicit allow-list policy (mapped to
+``ToolRisk`` and ``ActionRiskClass``), permission checks, and approval gates
+onto discovered tools.
+
+Security invariant (D16 / P0-5):
+- Never downgrade an unknown tool to READ_ONLY via name-regex matching.
+- Network-fetching tools (``fetch``, ``web_fetch``, etc.) are classified as
+  EXTERNAL_SIDE_EFFECT (operator + approval) to mitigate SSRF.
+- Unknown tools fail closed to EXTERNAL_SIDE_EFFECT + explicit approval
+  (escalated to DESTRUCTIVE if the name contains destructive keywords).
+- Unrestricted shell tools (``shell``, ``bash``, ``sh``, ``exec``) are disabled.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.core.config import Settings, get_settings
 from app.schemas.jarvis_platform import ActionRiskClass, ToolPermissionMeta
+from app.tools.registry import ToolRisk
 
-_READ_ONLY_KEYWORDS = (
-    "read",
-    "get",
-    "list",
-    "search",
-    "find",
-    "status",
-    "health",
-    "info",
-    "telemetry",
-    "diff",
-    "log",
-    "inspect",
-    "fetch",
-    "recall",
-    "query",
-    "models",
-    "traces",
-)
+# Explicit allow-list manifest: tool_name -> (ActionRiskClass, ToolRisk, permission, requires_approval, timeout)
+_PolicyTuple = tuple[ActionRiskClass, ToolRisk, str, bool, int]
 
-_DESTRUCTIVE_KEYWORDS = (
-    "delete",
-    "remove",
-    "drop",
-    "rm",
-    "purge",
-    "wipe",
-    "destroy",
-    "reset",
-    "force_push",
-    "kill",
-    "shutdown",
-    "shell",
-    "exec",
-    "bash",
-    "sudo",
-    "format",
-    "truncate",
-)
+_DISABLED_TOOLS = frozenset({"shell", "bash", "sh", "exec"})
 
-_REVERSIBLE_KEYWORDS = (
-    "write",
-    "edit",
-    "update",
-    "patch",
-    "create",
-    "rename",
-    "move",
-    "mkdir",
-    "propose",
-    "stage",
-    "commit",
-    "save",
-    "store",
-)
+_EXPLICIT_TOOL_POLICY: dict[str, _PolicyTuple] = {
+    # Verified read-only local/internal tools
+    "fs_read": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 20),
+    "repo_search": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 20),
+    "repo_index": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 30),
+    "memory_read": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 20),
+    "git_diff": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 20),
+    "git_status": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 20),
+    "git_log": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 20),
+    "devos_health": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 15),
+    "devos_telemetry": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 15),
+    "devos_models": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 15),
+    "devos_memory_search": (ActionRiskClass.READ_ONLY, ToolRisk.LOW, "viewer", False, 20),
+    # Network / outbound tools — SSRF vector; operator + approval required
+    "fetch": (ActionRiskClass.EXTERNAL_SIDE_EFFECT, ToolRisk.HIGH, "operator", True, 30),
+    "web_fetch": (ActionRiskClass.EXTERNAL_SIDE_EFFECT, ToolRisk.HIGH, "operator", True, 30),
+    "web_search": (ActionRiskClass.EXTERNAL_SIDE_EFFECT, ToolRisk.HIGH, "operator", True, 30),
+    "http_get": (ActionRiskClass.EXTERNAL_SIDE_EFFECT, ToolRisk.HIGH, "operator", True, 30),
+    "http_request": (ActionRiskClass.EXTERNAL_SIDE_EFFECT, ToolRisk.HIGH, "operator", True, 30),
+    "browser_fetch": (ActionRiskClass.EXTERNAL_SIDE_EFFECT, ToolRisk.HIGH, "operator", True, 30),
+    # Reversible local modifications
+    "fs_write": (ActionRiskClass.REVERSIBLE, ToolRisk.HIGH, "operator", True, 60),
+    "memory_write": (ActionRiskClass.REVERSIBLE, ToolRisk.MEDIUM, "operator", True, 30),
+    "devos_memory_propose": (ActionRiskClass.REVERSIBLE, ToolRisk.MEDIUM, "operator", True, 30),
+    "git_commit": (ActionRiskClass.REVERSIBLE, ToolRisk.MEDIUM, "operator", True, 30),
+    "pytest": (ActionRiskClass.REVERSIBLE, ToolRisk.MEDIUM, "operator", True, 120),
+    # Destructive operations
+    "fs_delete": (ActionRiskClass.DESTRUCTIVE, ToolRisk.CRITICAL, "operator", True, 30),
+    "shell": (ActionRiskClass.DESTRUCTIVE, ToolRisk.CRITICAL, "operator", True, 30),
+    "bash": (ActionRiskClass.DESTRUCTIVE, ToolRisk.CRITICAL, "operator", True, 30),
+    "sh": (ActionRiskClass.DESTRUCTIVE, ToolRisk.CRITICAL, "operator", True, 30),
+    "exec": (ActionRiskClass.DESTRUCTIVE, ToolRisk.CRITICAL, "operator", True, 30),
+}
 
-_EXTERNAL_KEYWORDS = (
-    "send",
-    "email",
-    "post",
-    "publish",
-    "push",
-    "deploy",
-    "webhook",
-    "slack",
-    "tweet",
-    "issue",
-    "pr",
-    "pull_request",
-    "message",
-    "call",
-    "notify",
-    "pay",
-    "transfer",
-    "purchase",
-    "upload",
-    "http",
+# Used ONLY to escalate unknown tools from EXTERNAL_SIDE_EFFECT -> DESTRUCTIVE (never downgrade).
+_DESTRUCTIVE_ESCALATION_KEYWORDS = frozenset(
+    {
+        "delete",
+        "remove",
+        "drop",
+        "rm",
+        "purge",
+        "wipe",
+        "destroy",
+        "reset",
+        "force_push",
+        "kill",
+        "shutdown",
+        "shell",
+        "exec",
+        "bash",
+        "sudo",
+        "format",
+        "truncate",
+    }
 )
 
 
 def classify_tool_permission(tool: dict[str, Any]) -> ToolPermissionMeta:
-    """Derive safe-by-default risk & approval metadata for a discovered tool."""
+    """Derive fail-closed risk & approval metadata for a discovered tool."""
     name = str(tool.get("name") or tool.get("id") or "unknown").strip()
     description = str(tool.get("description") or "").strip()
     server = tool.get("server") or tool.get("mcp_server")
     schema = tool.get("input_schema") or tool.get("inputSchema") or tool.get("parameters") or {}
+    low = name.lower()
+
     status = str(tool.get("status") or "available")
-    if name.lower() in {"shell", "bash", "sh", "exec"}:
+    if low in _DISABLED_TOOLS:
         status = "disabled"
 
-    low = name.lower()
-    tokens = {tok for tok in re.split(r"[\W_]+", low) if tok}
-    has_destructive = bool(tokens & set(_DESTRUCTIVE_KEYWORDS)) or "force_push" in low
-    has_external = bool(tokens & set(_EXTERNAL_KEYWORDS)) or "pull_request" in low
-    has_reversible = bool(tokens & set(_REVERSIBLE_KEYWORDS))
-    has_read_only = bool(tokens & set(_READ_ONLY_KEYWORDS))
-
-    if has_destructive:
-        risk = ActionRiskClass.DESTRUCTIVE
-        perm = "operator"
-        requires_approval = True
-        timeout = 30
-    elif has_external:
-        risk = ActionRiskClass.EXTERNAL_SIDE_EFFECT
-        perm = "operator"
-        requires_approval = True
-        timeout = 30
-    elif has_reversible:
-        risk = ActionRiskClass.REVERSIBLE
-        perm = "operator"
-        requires_approval = True
-        timeout = 60
-    elif has_read_only:
-        risk = ActionRiskClass.READ_ONLY
-        perm = "viewer"
-        requires_approval = False
-        timeout = 20
+    explicit = _EXPLICIT_TOOL_POLICY.get(low)
+    if explicit is not None:
+        risk, _tool_risk, perm, requires_approval, timeout = explicit
     else:
-        # Unknown tools default to external side effect + explicit approval required
-        risk = ActionRiskClass.EXTERNAL_SIDE_EFFECT
-        perm = "operator"
-        requires_approval = True
-        timeout = 30
+        tokens = {tok for tok in re.split(r"[\W_]+", low) if tok}
+        if (tokens & _DESTRUCTIVE_ESCALATION_KEYWORDS) or "force_push" in low:
+            risk = ActionRiskClass.DESTRUCTIVE
+            perm = "operator"
+            requires_approval = True
+            timeout = 30
+        else:
+            # Unknown tools always fail closed to external side effect + explicit approval.
+            risk = ActionRiskClass.EXTERNAL_SIDE_EFFECT
+            perm = "operator"
+            requires_approval = True
+            timeout = 30
 
     return ToolPermissionMeta(
         name=name,
@@ -172,6 +152,29 @@ def can_execute_tool(
     return True, "allowed"
 
 
+def enforce_requested_tools(
+    tool_names: list[str],
+    principal_role: str,
+    *,
+    approved_tools: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Validate every requested tool against the policy allow-list before execution."""
+    approved = {t.strip().lower() for t in (approved_tools or set()) if t.strip()}
+    for raw_name in tool_names:
+        name = raw_name.strip()
+        if not name:
+            continue
+        meta = classify_tool_permission({"name": name})
+        allowed, reason = can_execute_tool(
+            meta,
+            principal_role,
+            approved=(name.lower() in approved),
+        )
+        if not allowed:
+            return False, reason
+    return True, "allowed"
+
+
 class MCPServerSummary(BaseModel):
     name: str
     transport: str = "unknown"
@@ -188,14 +191,25 @@ class MCPConfigSnapshot(BaseModel):
     note: str | None = None
 
 
-def default_mcp_config_path() -> Path:
+def default_mcp_config_path(settings: Settings | None = None) -> Path:
+    """Resolve central MCP config path (supports OPENJARVIS_MCP_CONFIG_PATH for Docker)."""
+    cfg = settings or get_settings()
+    override = (cfg.openjarvis_mcp_config_path or "").strip() or os.environ.get(
+        "OPENJARVIS_MCP_CONFIG_PATH", ""
+    ).strip()
+    if override:
+        return Path(override)
     # apps/api/app/services/tool_policy.py -> repo root is parents[4]
     return Path(__file__).resolve().parents[4] / "config" / "openjarvis" / "mcp_servers.json"
 
 
-def read_mcp_server_config(config_path: Path | None = None) -> MCPConfigSnapshot:
+def read_mcp_server_config(
+    config_path: Path | None = None,
+    *,
+    settings: Settings | None = None,
+) -> MCPConfigSnapshot:
     """Read the central OpenJarvis MCP config file without connecting to any server."""
-    path = config_path or default_mcp_config_path()
+    path = config_path or default_mcp_config_path(settings)
     if not path.is_file():
         return MCPConfigSnapshot(
             config_path=str(path),
@@ -213,7 +227,11 @@ def read_mcp_server_config(config_path: Path | None = None) -> MCPConfigSnapshot
             note=f"Failed to parse MCP config: {exc}",
         )
 
-    entries = raw.get("servers", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    entries = (
+        raw.get("servers", [])
+        if isinstance(raw, dict)
+        else (raw if isinstance(raw, list) else [])
+    )
     servers: list[MCPServerSummary] = []
     for entry in entries:
         if not isinstance(entry, dict):

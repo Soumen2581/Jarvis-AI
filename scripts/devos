@@ -22,7 +22,8 @@ usage() {
 Usage: scripts/devos <command>
 
 Commands:
-  up          Start Postgres + Redis via docker compose
+  up          Start Postgres + Redis via docker compose (default host-dev topology)
+  up-all      Start all docker compose services (postgres, redis, api, web, worker)
   down        Stop docker compose services
   api         Run DevOS FastAPI backend on port ${API_PORT}
   web         Run DevOS Next.js frontend on port ${WEB_PORT}
@@ -46,7 +47,10 @@ shift || true
 
 case "$cmd" in
   up)
-    docker compose up -d
+    docker compose up -d postgres redis "$@"
+    ;;
+  up-all)
+    docker compose up -d "$@"
     ;;
   down)
     docker compose down

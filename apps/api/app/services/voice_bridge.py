@@ -48,6 +48,7 @@ async def handle_voice_event(
     settings: Settings | None = None,
     hub: JarvisEventHub | None = None,
     dispatch_transcript: TranscriptDispatcher | None = None,
+    owner_user_id: str | None = None,
 ) -> VoiceEventAck:
     """Process one normalized voice event from the desktop voice adapter."""
     cfg = settings or get_settings()
@@ -62,7 +63,11 @@ async def handle_voice_event(
             reason="wake_word_disabled",
         )
 
-    ev_hub.publish(event.event.value, event.model_dump(mode="json", exclude_none=True))
+    ev_hub.publish(
+        event.event.value,
+        event.model_dump(mode="json", exclude_none=True),
+        owner_user_id=owner_user_id,
+    )
 
     target_state = _EVENT_TO_ORB.get(event.event, AssistantOrbState.IDLE)
     ev_hub.set_orb_state(

@@ -265,6 +265,7 @@ async def test_openjarvis_provider_and_router_registration():
 
     enabled_settings = _mock_settings(
         OPENJARVIS_ENABLED=True,
+        OPENJARVIS_API_KEY="test-oj-key",
         OPENJARVIS_DEFAULT_MODEL="qwen3.5:0.8b",
     )
 
@@ -306,7 +307,7 @@ async def test_runtime_health_aggregation_without_core_stores():
             return httpx.Response(200, json={"models": [{"name": "qwen3.5:0.8b"}]})
         return httpx.Response(200, json={"models": [{"name": "qwen3.5:0.8b"}]})
 
-    settings = _mock_settings(OPENJARVIS_ENABLED=True)
+    settings = _mock_settings(OPENJARVIS_ENABLED=True, OPENJARVIS_API_KEY="test-oj-key")
     health = await collect_runtime_health(
         settings=settings,
         openjarvis_client=OpenJarvisClient(

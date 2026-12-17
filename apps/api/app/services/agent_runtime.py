@@ -230,6 +230,7 @@ class AgentRuntime:
                 writes_enabled
                 and agent_def.can_modify_files
                 and worktree_path
+                and self.settings.autonomous_execution_enabled
                 and self.settings.autonomous_apply_writes
                 and result.proposed_changes
             ):

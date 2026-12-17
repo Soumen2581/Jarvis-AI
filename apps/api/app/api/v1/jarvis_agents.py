@@ -22,6 +22,7 @@ from app.services.realtime_hub import get_event_hub
 from app.services.tool_policy import (
     MCPConfigSnapshot,
     classify_tool_permission,
+    enforce_requested_tools,
     read_mcp_server_config,
 )
 
@@ -83,7 +84,7 @@ CUSTOM_AGENT_BLUEPRINTS: list[dict[str, Any]] = [
         "agent_type": "custom",
         "preferred_tier": "reasoning",
         "description": "Delegates complex tasks to specialist agents and tracks execution.",
-        "tools": ["*"],
+        "tools": ["devos_health", "devos_memory_search"],
     },
 ]
 
@@ -95,8 +96,10 @@ class AgentsCatalogResponse(BaseModel):
 
 
 class AgentMessageRequest(BaseModel):
-    message: str = Field(..., min_length=1)
+    message: str = Field(..., min_length=1, max_length=16_000)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    requested_tools: list[str] = Field(default_factory=list)
+    approved_tools: list[str] = Field(default_factory=list)
 
 
 class MCPControlResponse(BaseModel):
@@ -172,10 +175,18 @@ async def list_jarvis_agents(
 async def message_jarvis_agent(
     agent_id: str,
     payload: AgentMessageRequest,
-    _principal: AuthPrincipal = Depends(require_operator),
+    principal: AuthPrincipal = Depends(require_operator),
     settings: Settings = Depends(get_settings),
     client: OpenJarvisClient = Depends(get_openjarvis_client),
 ) -> dict[str, Any]:
+    if payload.requested_tools:
+        allowed, reason = enforce_requested_tools(
+            payload.requested_tools,
+            principal.role,
+            approved_tools=set(payload.approved_tools),
+        )
+        if not allowed:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
     if not settings.openjarvis_enabled:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -208,7 +219,7 @@ async def get_mcp_control(
     settings: Settings = Depends(get_settings),
     client: OpenJarvisClient = Depends(get_openjarvis_client),
 ) -> MCPControlResponse:
-    cfg_snapshot = read_mcp_server_config()
+    cfg_snapshot = read_mcp_server_config(settings=settings)
     if not settings.openjarvis_enabled:
         return MCPControlResponse(
             openjarvis_status="disabled",
@@ -275,7 +286,7 @@ async def stream_jarvis_events(
     request: Request,
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     after: int | None = Query(default=None, ge=0),
-    _principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_current_principal),
 ) -> StreamingResponse:
     since: int | None = after
     if since is None and last_event_id:
@@ -285,9 +296,15 @@ async def stream_jarvis_events(
             since = None
 
     hub = get_event_hub()
+    principal_uid = str(principal.user_id) if principal.user_id is not None else None
 
     async def generator() -> AsyncIterator[str]:
-        async for chunk in hub.subscribe(last_event_id=since, heartbeat_seconds=15.0):
+        async for chunk in hub.subscribe(
+            last_event_id=since,
+            heartbeat_seconds=15.0,
+            principal_role=principal.role,
+            principal_user_id=principal_uid,
+        ):
             if await request.is_disconnected():
                 return
             yield chunk

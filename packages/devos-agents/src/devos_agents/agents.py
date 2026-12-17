@@ -117,7 +117,7 @@ class OrchestratorAgent(DevOSAgentBase):
     description = "Delegates complex tasks to specialized agents, tracks execution, retries, and synthesis."
     preferred_tier = "reasoning"
     accepts_tools = True
-    allowed_tools = ("*",)
+    allowed_tools = ("devos_health", "devos_memory_search")
     required_capabilities = ("chat", "reasoning")
     max_turns = 12
     output_schema = "OrchestrationResult"
