@@ -158,7 +158,14 @@ class LocalWhisperSTTProvider(STTProvider):
         return None
 
     def is_configured(self) -> bool:
-        return self._detect_binary() is not None
+        detected = self._detect_binary()
+        if detected is None:
+            return False
+        kind, _ = detected
+        if kind == "whisper-cli":
+            model = (self.settings.voice_stt_model or "").strip()
+            return bool(model and Path(model).is_file())
+        return True
 
     async def transcribe(
         self,
