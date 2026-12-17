@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 const field =
-  "w-full rounded-xl border border-stone-300 bg-white text-sm text-stone-900 outline-none placeholder:text-stone-400 focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20";
+  "w-full rounded-lg border border-slate-400/20 bg-slate-950/75 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-sky-400/50 focus:ring-2 focus:ring-sky-400/15";
 
 export function Input({
   className,
@@ -39,7 +39,7 @@ export function Label({
   htmlFor?: string;
 }) {
   return (
-    <label htmlFor={htmlFor} className="mb-1 block text-xs font-medium text-stone-600">
+    <label htmlFor={htmlFor} className="mb-1 block text-xs font-medium text-slate-300">
       {children}
     </label>
   );

@@ -981,6 +981,199 @@ export const api = {
         body: JSON.stringify(payload),
       }),
   },
+  jarvis: {
+    health: () => request<JarvisRuntimeHealth>("/api/v1/jarvis/health"),
+    flags: () => request<JarvisFeatureFlags>("/api/v1/jarvis/flags"),
+    models: () => request<JarvisModelCatalog>("/api/v1/jarvis/models"),
+    updateRouting: (payload: JarvisTierRoutingConfig) =>
+      request<JarvisTierRoutingConfig>("/api/v1/jarvis/models/routing", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+    classify: (payload: { prompt: string; requires_tools?: boolean; is_voice?: boolean }) =>
+      request<JarvisClassifyResponse>("/api/v1/jarvis/models/classify", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    agents: () => request<JarvisAgentsCatalog>("/api/v1/jarvis/agents"),
+    messageAgent: (agentId: string, message: string) =>
+      request<Record<string, unknown>>(`/api/v1/jarvis/agents/${encodeURIComponent(agentId)}/message`, {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      }),
+    mcp: () => request<JarvisMCPControl>("/api/v1/jarvis/mcp"),
+    traces: (limit = 20) => request<JarvisTracesResponse>(`/api/v1/jarvis/traces?limit=${limit}`),
+    interrupt: (sessionId?: string) =>
+      request<{ cancelled_count: number; orb_state: AssistantOrbState }>("/api/v1/voice/interrupt", {
+        method: "POST",
+        body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
+      }),
+    streamUrl: () => `${API_URL}/api/v1/jarvis/stream`,
+  },
+};
+
+export type AssistantOrbState =
+  | "offline"
+  | "initializing"
+  | "idle"
+  | "listening"
+  | "processing"
+  | "reasoning"
+  | "executing_tool"
+  | "speaking"
+  | "interrupted"
+  | "error";
+
+export type JarvisFeatureFlags = {
+  openjarvis_enabled: boolean;
+  voice_enabled: boolean;
+  voice_daemon_enabled: boolean;
+  wake_word_enabled: boolean;
+  desktop_actions_enabled: boolean;
+  autonomous_execution_enabled: boolean;
+  proactive_enabled: boolean;
+};
+
+export type JarvisServiceStatus = {
+  name: string;
+  status: "ok" | "degraded" | "offline" | "disabled" | string;
+  enabled: boolean;
+  endpoint: string | null;
+  latency_ms: number | null;
+  detail: string | null;
+  metadata: Record<string, unknown>;
+};
+
+export type JarvisSystemTelemetry = {
+  platform: string;
+  machine: string;
+  cpu_count: number | null;
+  cpu_percent: number | null;
+  load_avg_1m: number | null;
+  memory_total_bytes: number | null;
+  memory_used_bytes: number | null;
+  memory_available_bytes: number | null;
+  memory_percent: number | null;
+  disk_total_bytes: number | null;
+  disk_free_bytes: number | null;
+  disk_percent: number | null;
+  gpu_note: string | null;
+  source: string;
+};
+
+export type JarvisRuntimeHealth = {
+  status: string;
+  orb_state: AssistantOrbState;
+  checked_at: string;
+  active_model: string | null;
+  services: JarvisServiceStatus[];
+  telemetry: JarvisSystemTelemetry;
+  flags: JarvisFeatureFlags;
+};
+
+export type JarvisDiscoveredModel = {
+  id: string;
+  source: string;
+  running: boolean;
+  size_bytes: number | null;
+  family: string | null;
+  parameter_size: string | null;
+  quantization_level: string | null;
+  owned_by: string | null;
+  is_local: boolean;
+  estimated_billions: number | null;
+};
+
+export type JarvisTierRoutingConfig = {
+  fast: string | null;
+  standard: string | null;
+  reasoning: string | null;
+  prefer_loaded_model: boolean;
+};
+
+export type JarvisModelCatalog = {
+  openjarvis_status: string;
+  ollama_status: string;
+  active_model: string | null;
+  running_models: string[];
+  models: JarvisDiscoveredModel[];
+  tier_config: JarvisTierRoutingConfig;
+  resolved_tiers: Record<string, string | null>;
+  detail: string | null;
+};
+
+export type JarvisClassifyResponse = {
+  tier: "fast" | "standard" | "reasoning";
+  registry_tier: string;
+  score: number;
+  rationale: string;
+  ambiguous: boolean;
+  resolved_model: string | null;
+};
+
+export type JarvisAgent = {
+  id: string;
+  name: string;
+  status: string;
+  agent_type: string | null;
+  model: string | null;
+  description: string | null;
+  tools: string[];
+  metadata: Record<string, unknown>;
+};
+
+export type JarvisAgentsCatalog = {
+  openjarvis_status: string;
+  agents: JarvisAgent[];
+  detail: string | null;
+};
+
+export type JarvisMCPTool = {
+  name: string;
+  description: string;
+  server: string | null;
+  input_schema: Record<string, unknown>;
+  risk_class: "read_only" | "reversible" | "external_side_effect" | "destructive";
+  required_permission: string;
+  requires_approval: boolean;
+  timeout_seconds: number;
+  status: string;
+};
+
+export type JarvisMCPControl = {
+  openjarvis_status: string;
+  config: {
+    config_path: string;
+    exists: boolean;
+    servers: Array<{
+      name: string;
+      transport: string;
+      command_or_url: string | null;
+      enabled: boolean;
+      status: string;
+      tool_count: number;
+    }>;
+    note: string | null;
+  };
+  tools: JarvisMCPTool[];
+  detail: string | null;
+};
+
+export type JarvisTrace = {
+  trace_id: string;
+  agent_id: string | null;
+  status: string;
+  model: string | null;
+  started_at: string | null;
+  duration_ms: number | null;
+  steps: Record<string, unknown>[];
+  metadata: Record<string, unknown>;
+};
+
+export type JarvisTracesResponse = {
+  openjarvis_status: string;
+  traces: JarvisTrace[];
+  detail: string | null;
 };
 
 export { API_URL };

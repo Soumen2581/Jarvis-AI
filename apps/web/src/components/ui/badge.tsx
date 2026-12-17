@@ -1,12 +1,13 @@
 import { cn } from "@/lib/utils";
 
 const styles: Record<string, string> = {
-  default: "bg-stone-100 text-stone-700 border-stone-200",
-  success: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  warning: "bg-amber-50 text-amber-800 border-amber-200",
-  danger: "bg-rose-50 text-rose-700 border-rose-200",
-  info: "bg-teal-50 text-teal-800 border-teal-200",
-  muted: "bg-stone-50 text-stone-500 border-stone-200",
+  default: "bg-slate-800/80 text-slate-200 border-slate-600/40",
+  success: "bg-emerald-500/12 text-emerald-300 border-emerald-400/30",
+  warning: "bg-amber-500/12 text-amber-300 border-amber-400/30",
+  danger: "bg-rose-500/12 text-rose-300 border-rose-400/30",
+  info: "bg-sky-500/12 text-sky-300 border-sky-400/30",
+  violet: "bg-indigo-500/15 text-indigo-300 border-indigo-400/30",
+  muted: "bg-slate-900/60 text-slate-400 border-slate-700/40",
 };
 
 export function Badge({
@@ -21,8 +22,8 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide",
-        styles[variant],
+        "inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider",
+        styles[variant] ?? styles.default,
         className,
       )}
     >

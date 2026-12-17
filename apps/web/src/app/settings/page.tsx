@@ -9,6 +9,7 @@ import {
   type AIUsageSummary,
 } from "@/lib/api";
 import { BudgetForm } from "./budget-form";
+import { JarvisFlagsCard } from "@/components/jarvis-flags-card";
 
 export default async function SettingsPage() {
   let ai: AIStatus | null = null;
@@ -168,17 +169,17 @@ export default async function SettingsPage() {
 
             {usage?.by_model?.length ? (
               <div>
-                <p className="mb-2 text-xs font-medium text-slate-600">Usage by model</p>
+                <p className="mb-2 text-xs font-medium text-slate-300">Usage by model</p>
                 <div className="space-y-2">
                   {usage.by_model.map((row) => (
                     <div
                       key={`${row.provider}/${row.model}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 px-3 py-2"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-400/15 bg-slate-950/60 px-3 py-2"
                     >
-                      <span className="font-mono text-xs">
+                      <span className="font-mono text-xs text-slate-200">
                         {row.provider}/{row.model}
                       </span>
-                      <span className="text-xs text-slate-600">
+                      <span className="text-xs text-slate-400">
                         {row.calls} calls · {row.tokens} tokens · ${row.cost_usd.toFixed(4)}
                       </span>
                     </div>
@@ -209,9 +210,11 @@ export default async function SettingsPage() {
           </CardBody>
         </Card>
 
+        <JarvisFlagsCard />
+
         <Card className="lg:col-span-2">
           <CardHeader title="Autonomy & safety defaults" />
-          <CardBody className="space-y-2 text-sm text-slate-700">
+          <CardBody className="space-y-2 text-sm text-slate-300">
             <p>Level 1: Suggest changes and wait for approval.</p>
             <p>Level 2: Plan and implement, require approval before committing.</p>
             <p>Level 3: Implement, test, review, and open a pull request automatically.</p>
