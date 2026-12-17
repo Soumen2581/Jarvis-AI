@@ -176,11 +176,13 @@ export function CommandOverview({
   const services: JarvisServiceStatus[] = health?.services ?? [];
   const ollamaService = services.find((s) => s.name === "ollama");
   const installedCount =
-    typeof ollamaService?.metadata?.installed_models === "number"
-      ? ollamaService.metadata.installed_models
-      : typeof ollamaService?.metadata?.model_count === "number"
-        ? ollamaService.metadata.model_count
-        : null;
+    typeof ollamaService?.metadata?.installed_count === "number"
+      ? ollamaService.metadata.installed_count
+      : typeof ollamaService?.metadata?.installed_models === "number"
+        ? ollamaService.metadata.installed_models
+        : typeof ollamaService?.metadata?.model_count === "number"
+          ? ollamaService.metadata.model_count
+          : null;
 
   const diskPct = tel?.disk_percent ?? null;
   const diskHigh = diskPct != null && diskPct >= 90;

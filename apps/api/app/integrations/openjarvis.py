@@ -50,9 +50,14 @@ _shared_clients: dict[str, httpx.AsyncClient] = {}
 
 async def close_shared_http_clients() -> None:
     """Close and clear all shared pooled httpx.AsyncClient instances."""
-    for client in list(_shared_clients.values()):
-        await client.aclose()
+    clients = list(_shared_clients.values())
     _shared_clients.clear()
+    for client in clients:
+        try:
+            await client.aclose()
+        except RuntimeError as exc:
+            if "Event loop is closed" not in str(exc):
+                raise
 
 
 def _get_or_create_shared_client(base_url: str, *, timeout: float) -> httpx.AsyncClient:
