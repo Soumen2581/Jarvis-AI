@@ -28,7 +28,7 @@ export default async function AgentsPage() {
   return (
     <Shell
       title="Agent Center"
-      description="Custom JARVIS agents registered with OpenJarvis plus the DevOS engineering catalog."
+      description="Hermes Agent skills, scoped specialist workflows, and the DevOS engineering catalog."
     >
       <AgentCenter
         initialCatalog={catalog}

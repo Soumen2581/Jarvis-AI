@@ -110,7 +110,7 @@ export function Sidebar() {
       </nav>
 
       <div className="border-t border-[#8295A8]/12 px-4 py-3 font-mono text-[10px] text-[#8295A8]/80">
-        API :8100 · OJ :8000 · Ollama :11434
+        API :8100 · Hermes :8642 · Ollama :11434
       </div>
     </aside>
   );

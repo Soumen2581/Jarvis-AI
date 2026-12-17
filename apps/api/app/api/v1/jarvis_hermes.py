@@ -170,6 +170,14 @@ async def hermes_status(
             caps = {}
         endpoints = caps.get("endpoints")
         ep_count = len(endpoints) if isinstance(endpoints, dict) else 0
+        raw_model = caps.get("model")
+        model_name = (
+            raw_model.get("name")
+            if isinstance(raw_model, dict)
+            else (raw_model.strip() or None)
+            if isinstance(raw_model, str)
+            else None
+        )
         return HermesStatusResponse(
             enabled=True,
             configured=settings.hermes_configured,
@@ -178,7 +186,7 @@ async def hermes_status(
             status=str(health.get("status", "ok")),
             endpoint=settings.hermes_base_url,
             version=str(health.get("version")) if health.get("version") else None,
-            model_name=(caps.get("model") or {}).get("name") if isinstance(caps.get("model"), dict) else None,
+            model_name=model_name,
             endpoints_count=ep_count,
             features=caps.get("features") if isinstance(caps.get("features"), dict) else {},
         )

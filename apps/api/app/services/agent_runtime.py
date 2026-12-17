@@ -15,6 +15,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.integrations.hermes import HermesClient, HermesError
 from app.integrations.openjarvis import OpenJarvisClient, OpenJarvisError
+from app.services.task_agent_runtime import AgentRuntime, AgentRuntimeError
 
 logger = get_logger("devos.agent_runtime")
 
@@ -29,7 +30,7 @@ class RuntimeProbe:
     detail: str | None = None
 
 
-class AgentRuntime(Protocol):
+class AgentRuntimeBackend(Protocol):
     name: RuntimeName
 
     async def probe(self) -> RuntimeProbe: ...
@@ -147,8 +148,8 @@ def resolve_active_runtime_name(settings: Settings | None = None) -> RuntimeName
     return "unavailable"
 
 
-def resolve_agent_runtime(settings: Settings | None = None) -> AgentRuntime:
-    """Return the active `AgentRuntime` instance for the current settings."""
+def resolve_agent_runtime(settings: Settings | None = None) -> AgentRuntimeBackend:
+    """Return the active `AgentRuntimeBackend` instance for the current settings."""
     cfg = settings or get_settings()
     selected = resolve_active_runtime_name(cfg)
     if selected == "hermes":

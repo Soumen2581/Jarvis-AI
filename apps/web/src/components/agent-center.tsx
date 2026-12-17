@@ -444,7 +444,7 @@ export function AgentCenter({
           title="Hermes Agent Runtime"
           description={
             hermesOnline
-              ? `Connected via DevOS proxy · ${hermesStatus?.endpoints_count ?? 0} API endpoints · model ${hermesStatus?.model_name ?? "configured"}`
+              ? `Connected via DevOS proxy · ${hermesStatus?.endpoints_count ?? 0} API endpoints · ${hermesStatus?.model_name ? `model ${hermesStatus.model_name}` : "no model configured"}`
               : (hermesStatus?.detail ?? "Set HERMES_ENABLED=true and HERMES_API_KEY in .env, then run ./scripts/hermes start.")
           }
           action={

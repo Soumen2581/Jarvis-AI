@@ -94,6 +94,7 @@ async def test_full_pipeline_structured_changes(
     db_session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setenv("DEVOS_WORKTREE_ROOT", str(tmp_path / "wt"))
+    monkeypatch.setenv("AUTONOMOUS_EXECUTION_ENABLED", "true")
     get_settings.cache_clear()
 
     repo = tmp_path / "repo"

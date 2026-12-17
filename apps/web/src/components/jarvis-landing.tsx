@@ -39,7 +39,7 @@ const PILLARS = [
   {
     num: "02",
     title: "REASONING",
-    copy: "Dynamic three-tier model routing (Fast, Standard, Reasoning) paired with multi-agent orchestration inside OpenJarvis.",
+    copy: "Dynamic three-tier model routing (Fast, Standard, Reasoning) paired with bounded specialist delegation inside Hermes Agent.",
   },
   {
     num: "03",
@@ -121,7 +121,11 @@ export function JarvisLanding({
 
   const svc = (name: string) => initialHealth?.services.find((s) => s.name === name);
   const devosSvc = svc("devos_api");
+  const hermesSvc = svc("hermes");
   const ojSvc = svc("openjarvis");
+  const useOpenJarvis = initialHealth?.active_runtime === "openjarvis";
+  const agentSvc = useOpenJarvis ? ojSvc : (hermesSvc ?? ojSvc);
+  const agentLabel = useOpenJarvis ? "OpenJarvis" : "Hermes";
   const ollamaSvc = svc("ollama");
   const voiceSvc = svc("voice_daemon");
   const apiOnline = Boolean(initialHealth && devosSvc?.status === "ok");
@@ -140,10 +144,12 @@ export function JarvisLanding({
       variant: serviceBadgeVariant(devosSvc?.status),
     },
     {
-      label: "OPENJARVIS AGENT ENGINE",
-      sub: "Intelligence Plane (:8000) · Multi-Agent Registry · Traces · Central MCP",
-      status: ojSvc?.status ?? "disabled",
-      variant: serviceBadgeVariant(ojSvc?.status),
+      label: useOpenJarvis ? "OPENJARVIS AGENT ENGINE" : "HERMES AGENT ENGINE",
+      sub: useOpenJarvis
+        ? "Intelligence Plane (:8000) · Multi-Agent Registry · Traces · Central MCP"
+        : "Autonomous Runtime (:8642) · Curated Skills · Bounded Delegation · MCP",
+      status: agentSvc?.status ?? "disabled",
+      variant: serviceBadgeVariant(agentSvc?.status),
     },
     {
       label: "OLLAMA RUNTIME",
@@ -179,11 +185,11 @@ export function JarvisLanding({
             : "border-b border-transparent bg-transparent"
         }`}
       >
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-5 sm:px-8">
-          <Link href="/" className="flex items-center gap-2.5">
-            <JarvisLogo variant="horizontal" size={32} priority />
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-8">
+          <Link href="/" className="flex shrink-0 items-center gap-2">
+            <JarvisLogo variant="horizontal" size={28} priority />
             <span
-              className={`ml-0.5 h-2 w-2 rounded-full ${
+              className={`ml-0.5 h-2 w-2 shrink-0 rounded-full ${
                 apiOnline ? "bg-[#53DFFF] shadow-[0_0_8px_#53DFFF]" : "bg-[#8295A8]/60"
               }`}
               title={apiOnline ? "DevOS API reachable" : "DevOS API offline"}
@@ -208,15 +214,15 @@ export function JarvisLanding({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
-            <Link href="/settings">
-              <Button variant="ghost" size="sm">
+          <div className="flex shrink-0 items-center gap-2">
+            <Link href="/settings" className="hidden sm:inline-flex">
+              <Button variant="ghost" size="sm" className="whitespace-nowrap">
                 Sign In
               </Button>
             </Link>
             <Link href="/app">
-              <Button size="sm">
-                Launch JARVIS <ArrowRight className="h-3.5 w-3.5" />
+              <Button size="sm" className="whitespace-nowrap">
+                Launch JARVIS <ArrowRight className="h-3.5 w-3.5 shrink-0" />
               </Button>
             </Link>
           </div>
@@ -357,7 +363,7 @@ export function JarvisLanding({
                   <div className="mt-3 space-y-2 text-xs">
                     {[
                       { label: "DevOS API", s: devosSvc },
-                      { label: "OpenJarvis", s: ojSvc },
+                      { label: agentLabel, s: agentSvc },
                       { label: "Ollama", s: ollamaSvc },
                       { label: "Voice Daemon", s: voiceSvc },
                     ].map((row) => (
@@ -499,9 +505,9 @@ export function JarvisLanding({
                       Multi-Agent Orchestration
                     </h3>
                     <p className="mt-2 max-w-lg text-sm leading-relaxed text-[#8295A8]">
-                      Register custom specialists natively with OpenJarvis. Inspect live WebSocket
-                      events relayed over SSE, trace every step, interrupt active runs, and enforce
-                      per-agent tool policies from DevOS.
+                      Run curated skills and scoped specialist workflows via Hermes Agent. Inspect live
+                      run events relayed over SSE, trace every step, interrupt active runs, and enforce
+                      per-agent approval policies from DevOS.
                     </p>
                   </div>
                   <div className="mt-6 flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -567,7 +573,7 @@ export function JarvisLanding({
                 <Workflow className="h-5 w-5 text-[#53DFFF]" />
                 <h3 className="mt-3 font-display text-lg text-[#EAF6FF]">Centralized MCP Tools</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#8295A8]">
-                  OpenJarvis owns every MCP connection once. DevOS classifies tools as read-only,
+                  Hermes connects through a centralized DevOS MCP bridge. DevOS classifies tools as read-only,
                   reversible, external, or destructive.
                 </p>
               </SpotlightCard>
@@ -627,7 +633,7 @@ export function JarvisLanding({
                 <Brain className="h-5 w-5 text-[#9275FF]" />
                 <h3 className="mt-3 font-display text-lg text-[#EAF6FF]">Zero Direct Leaks</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-[#8295A8]">
-                  The browser never connects directly to OpenJarvis or Ollama.
+                  The browser never connects directly to Hermes or Ollama.
                 </p>
               </SpotlightCard>
             </div>
@@ -692,7 +698,7 @@ export function JarvisLanding({
                 </h2>
                 <p className="mt-4 max-w-md text-sm leading-relaxed text-[#8295A8]">
                   Designed for loopback-first local operation. You choose which models run in
-                  Ollama, which MCP servers OpenJarvis connects to, and which sensitive actions are
+                  Ollama, which MCP servers Hermes connects to, and which sensitive actions are
                   allowed.
                 </p>
               </div>
@@ -701,7 +707,7 @@ export function JarvisLanding({
                   {
                     icon: Lock,
                     title: "Loopback Binding",
-                    body: "DevOS API, OpenJarvis, and Ollama default to 127.0.0.1 with strict CORS origins.",
+                    body: "DevOS API, Hermes, and Ollama default to 127.0.0.1 with strict CORS origins.",
                   },
                   {
                     icon: ShieldCheck,

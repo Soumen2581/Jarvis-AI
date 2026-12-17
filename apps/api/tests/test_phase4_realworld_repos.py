@@ -111,25 +111,25 @@ async def test_realworld_three_repos_worktree_isolation(
             path = small_python_repo
         else:
             path = Path(spec["path"] or "")
-            if not path.is_dir() or not (path / ".git").exists() and not (path / ".git").is_file():
-                # also allow .git file (worktree) / directory
-                import subprocess
+            import subprocess
 
-                try:
-                    subprocess.check_call(
-                        ["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                except Exception:
-                    results.append(
-                        {
-                            "name": spec["name"],
-                            "status": "SKIPPED",
-                            "reason": f"path missing or not a git repo: {path}",
-                        }
-                    )
-                    continue
+            try:
+                if not path.is_dir():
+                    raise FileNotFoundError(path)
+                subprocess.check_call(
+                    ["git", "-C", str(path), "rev-parse", "HEAD"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception as exc:
+                results.append(
+                    {
+                        "name": spec["name"],
+                        "status": "SKIPPED",
+                        "reason": f"path missing or unreadable git repo ({exc}): {path}",
+                    }
+                )
+                continue
         repos.append({**spec, "path": path})
 
     assert any(r["kind"] == "python" for r in repos), "small python fixture required"

@@ -139,7 +139,7 @@ export function ModelCenter({
 
       <Card>
         <CardHeader
-          title="Installed Models (Shared Ollama & OpenJarvis)"
+          title="Installed Models (Shared Ollama & Hermes)"
           description="Single Ollama daemon — DevOS never loads duplicate inference runtimes."
           action={
             <div className="flex flex-wrap items-center gap-1.5">

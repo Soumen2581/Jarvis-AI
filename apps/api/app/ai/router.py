@@ -80,34 +80,40 @@ class ModelRouter:
         self.last_decision: ModelChoice | None = None
 
     def status(self) -> AIStatusResponse:
+        openai = self._providers.get("openai")
+        anthropic = self._providers.get("anthropic")
+        openjarvis = self._providers.get("openjarvis")
+        openai_ok = bool(openai and openai.is_configured())
+        anthropic_ok = bool(anthropic and anthropic.is_configured())
+        openjarvis_ok = bool(openjarvis and openjarvis.is_configured())
         providers = [
             AIProviderStatus(
                 provider="openai",
-                configured=self._providers["openai"].is_configured(),
+                configured=openai_ok,
                 default_model=self.settings.openai_default_model,
                 message=(
                     "OpenAI ready"
-                    if self._providers["openai"].is_configured()
+                    if openai_ok
                     else "Set OPENAI_API_KEY to enable OpenAI. The rest of DevOS runs without it."
                 ),
             ),
             AIProviderStatus(
                 provider="anthropic",
-                configured=self._providers["anthropic"].is_configured(),
+                configured=anthropic_ok,
                 default_model=self.settings.anthropic_default_model,
                 message=(
                     "Anthropic ready"
-                    if self._providers["anthropic"].is_configured()
+                    if anthropic_ok
                     else "Set ANTHROPIC_API_KEY to enable Anthropic (optional)."
                 ),
             ),
             AIProviderStatus(
                 provider="openjarvis",
-                configured=self._providers["openjarvis"].is_configured(),
+                configured=openjarvis_ok,
                 default_model=self.settings.openjarvis_default_model or "(auto-discover)",
                 message=(
                     f"OpenJarvis enabled ({self.settings.openjarvis_base_url})"
-                    if self._providers["openjarvis"].is_configured()
+                    if openjarvis_ok
                     else "Set OPENJARVIS_ENABLED=true to enable local OpenJarvis intelligence plane."
                 ),
             ),
