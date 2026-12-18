@@ -68,6 +68,7 @@ export function MemoryCenter({
   const [conflicts, setConflicts] = useState<MemoryConflict[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<MemoryEntry | null>(null);
 
   const projectName = useMemo(
@@ -185,6 +186,44 @@ export function MemoryCenter({
     }
   }
 
+  async function onExport() {
+    setPending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = await api.memory.exportAll(projectId || undefined, true);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `devos-memory-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`Exported ${payload.count} memory entries.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Export failed");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function onArchiveExpired() {
+    setPending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.memory.prune(false);
+      setNotice(`Archived ${res.archived} expired memory entries.`);
+      if (res.archived > 0) await refreshList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Archive expired failed");
+    } finally {
+      setPending(false);
+    }
+  }
+
   const visible = searchHits ? searchHits.map((h) => h.memory) : entries;
 
   return (
@@ -283,7 +322,14 @@ export function MemoryCenter({
             <Button type="button" variant="secondary" onClick={loadMaintenance} disabled={pending}>
               Scan issues
             </Button>
+            <Button type="button" variant="secondary" onClick={onArchiveExpired} disabled={pending}>
+              Archive expired
+            </Button>
+            <Button type="button" variant="ghost" onClick={onExport} disabled={pending}>
+              Export JSON
+            </Button>
           </div>
+          {notice ? <p className="text-xs text-emerald-300">{notice}</p> : null}
           {error ? <p className="text-sm text-rose-300">{error}</p> : null}
           {retrievalMode ? (
             <p className="text-xs text-slate-500">

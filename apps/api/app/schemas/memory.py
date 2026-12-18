@@ -1,7 +1,7 @@
 """Memory entry schemas — Phase 5 lifecycle and provenance."""
 
 from datetime import datetime
-from typing import Any, Self
+from typing import Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -88,6 +88,7 @@ class MemorySearchRequest(BaseModel):
     categories: list[MemoryCategory] | None = None
     statuses: list[MemoryStatus] | None = None
     limit: int = Field(default=20, ge=1, le=100)
+    mode: Literal["hybrid", "semantic", "keyword"] = "hybrid"
 
 
 class MemorySearchHit(BaseModel):
@@ -100,6 +101,7 @@ class MemorySearchResponse(BaseModel):
     query: str
     hits: list[MemorySearchHit]
     retrieval_mode: str = "keyword"
+    memory_retrieval_mode: str = "keyword"
     wrapped_context: str = ""
 
 

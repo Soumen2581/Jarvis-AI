@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.anthropic_provider import AnthropicProvider
 from app.ai.base import LLMMessage, LLMProvider, LLMResponse
+from app.ai.ollama_provider import OllamaProvider
 from app.ai.openai_provider import OpenAIProvider
 from app.ai.openjarvis_provider import OpenJarvisProvider
 from app.ai.registry import (
@@ -65,6 +66,7 @@ class ModelRouter:
             "openai": OpenAIProvider(self.settings),
             "anthropic": AnthropicProvider(self.settings),
             "openjarvis": OpenJarvisProvider(self.settings),
+            "ollama": OllamaProvider(self.settings),
         }
         # Legacy tier map (defaults follow registry + settings models)
         self._tier_map: dict[str, tuple[str, str]] = {
@@ -83,9 +85,15 @@ class ModelRouter:
         openai = self._providers.get("openai")
         anthropic = self._providers.get("anthropic")
         openjarvis = self._providers.get("openjarvis")
+        ollama = self._providers.get("ollama")
         openai_ok = bool(openai and openai.is_configured())
         anthropic_ok = bool(anthropic and anthropic.is_configured())
         openjarvis_ok = bool(openjarvis and openjarvis.is_configured())
+        ollama_ok = bool(ollama and ollama.is_configured())
+        ollama_default = self.settings.ollama_default_model.strip()
+        if not ollama_default and ollama_ok and isinstance(ollama, OllamaProvider):
+            models = ollama.discover_models_sync()
+            ollama_default = models[0] if models else ""
         providers = [
             AIProviderStatus(
                 provider="openai",
@@ -115,6 +123,20 @@ class ModelRouter:
                     f"OpenJarvis enabled ({self.settings.openjarvis_base_url})"
                     if openjarvis_ok
                     else "Set OPENJARVIS_ENABLED=true to enable local OpenJarvis intelligence plane."
+                ),
+            ),
+            AIProviderStatus(
+                provider="ollama",
+                configured=ollama_ok,
+                default_model=ollama_default or "(auto-discover)",
+                message=(
+                    f"Ollama ready ({self.settings.normalized_ollama_host})"
+                    if ollama_ok
+                    else (
+                        f"Ollama enabled ({self.settings.normalized_ollama_host}) but no chat model reachable."
+                        if self.settings.ollama_enabled
+                        else "Set OLLAMA_ENABLED=true to enable the shared local Ollama runtime."
+                    )
                 ),
             ),
         ]
@@ -155,10 +177,13 @@ class ModelRouter:
         preferred_provider: str | None = None,
         preferred_model: str | None = None,
     ) -> ModelChoice:
+        ollama = self._providers.get("ollama")
+        if isinstance(ollama, OllamaProvider):
+            ollama.sync_registry(self.registry)
         configured = self.configured_providers()
         if not configured:
             raise RuntimeError(
-                "No AI provider configured. Set OPENAI_API_KEY or ANTHROPIC_API_KEY."
+                "No AI provider configured. Set OLLAMA_ENABLED=true, OPENAI_API_KEY, or ANTHROPIC_API_KEY."
             )
         want_tier = tier or TASK_DEFAULT_TIER.get(task_class, "standard")
         spec, rationale = self.registry.find(
@@ -180,6 +205,8 @@ class ModelRouter:
                     model = self.settings.openai_default_model
                 elif provider_name == "anthropic":
                     model = self.settings.anthropic_default_model
+                elif provider_name == "ollama" and isinstance(ollama, OllamaProvider):
+                    model = ollama.resolve_model()
                 else:
                     model = self.settings.openjarvis_default_model
             choice = ModelChoice(
@@ -222,6 +249,7 @@ class ModelRouter:
         client_request_id: str | None = None,
         max_output_tokens: int | None = None,
         temperature: float | None = None,
+        response_format: dict[str, Any] | None = None,
         enforce_budget: bool | None = None,
     ) -> LLMResponse:
         tc = task_class or TaskClass.CHAT
@@ -292,6 +320,8 @@ class ModelRouter:
                 call_kwargs["temperature"] = temperature
             if max_output_tokens is not None and "max_output_tokens" in sig.parameters:
                 call_kwargs["max_output_tokens"] = max_output_tokens
+            if response_format is not None and "response_format" in sig.parameters:
+                call_kwargs["response_format"] = response_format
             response = await provider_impl.complete(messages, **call_kwargs)
         except Exception as exc:
             if reservation is not None and db is not None:

@@ -142,6 +142,20 @@ async def evaluate_event(
 
 def _classify(event: ProactiveEvent) -> tuple[str, str, str | None, ProactiveAutonomyLevel]:
     et = event.event_type.lower()
+    if et == "system.disk.critical" or event.severity == "critical":
+        return (
+            "critical",
+            "high",
+            "schedule.health_check",
+            ProactiveAutonomyLevel.LEVEL_1_RECOMMEND,
+        )
+    if et.startswith("system."):
+        return (
+            "high",
+            "medium",
+            "schedule.health_check",
+            ProactiveAutonomyLevel.LEVEL_1_RECOMMEND,
+        )
     if "actions.failed" in et or "execution.failed" in et or "test.fail" in et:
         return (
             "high",

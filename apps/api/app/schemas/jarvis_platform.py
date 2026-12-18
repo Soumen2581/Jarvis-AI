@@ -114,6 +114,14 @@ class SystemTelemetry(BaseModel):
     disk_total_bytes: int | None = None
     disk_free_bytes: int | None = None
     disk_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    external_storage_path: str | None = None
+    external_storage_mounted: bool | None = None
+    external_storage_total_bytes: int | None = None
+    external_storage_free_bytes: int | None = None
+    external_storage_percent: float | None = Field(default=None, ge=0.0, le=100.0)
+    docker_available: bool | None = None
+    docker_containers: list[dict[str, Any]] = Field(default_factory=list)
+    api_metrics: dict[str, Any] = Field(default_factory=dict)
     gpu_note: str | None = None
     source: str = "stdlib"
 
@@ -191,3 +199,4 @@ class RuntimeHealthResponse(BaseModel):
     services: list[ServiceStatus] = Field(default_factory=list)
     telemetry: SystemTelemetry
     flags: FeatureFlagsResponse
+    monitor: dict[str, Any] = Field(default_factory=dict)

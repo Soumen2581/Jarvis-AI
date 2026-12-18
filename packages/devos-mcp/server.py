@@ -146,5 +146,34 @@ async def devos_memory_propose(
     return await _call_devos("POST", "/api/v1/jarvis/internal/memory/propose", body)
 
 
+@mcp.tool()
+async def devos_project_status(project_id: str | None = None) -> str:
+    """Inspect read-only project status: live git branch/changes/commits, tasks, executions, and memory."""
+    suffix = f"?project_id={project_id.strip()[:64]}" if project_id and project_id.strip() else ""
+    return await _call_devos("GET", f"/api/v1/jarvis/internal/project/status{suffix}")
+
+
+@mcp.tool()
+async def devos_docker_status() -> str:
+    """Inspect read-only Docker container list, state, and restart counts."""
+    return await _call_devos("GET", "/api/v1/jarvis/internal/docker/status")
+
+
+@mcp.tool()
+async def devos_telemetry_history(window: str = "1h", limit: int = 60) -> str:
+    """Inspect historical CPU, memory, disk, and API latency telemetry samples (1h|6h|24h|7d)."""
+    win = window.strip() if window.strip() in {"1h", "6h", "24h", "7d"} else "1h"
+    bounded = max(1, min(int(limit), 360))
+    return await _call_devos("GET", f"/api/v1/jarvis/internal/telemetry/history?window={win}&limit={bounded}")
+
+
+@mcp.tool()
+async def devos_logs_tail(service: str = "api", lines: int = 40) -> str:
+    """Read a bounded, secret-redacted tail of DevOS logs (service: api|web|hermes)."""
+    svc = service.strip().lower()
+    bounded = max(1, min(int(lines), 120))
+    return await _call_devos("GET", f"/api/v1/jarvis/internal/logs/tail?service={svc}&lines={bounded}")
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

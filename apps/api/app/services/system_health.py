@@ -11,12 +11,14 @@ import os
 import platform
 import shutil
 import time
+from pathlib import Path
 from typing import Any
 
+import httpx
 from sqlalchemy import text
 
 from app.core.config import Settings, get_settings
-from app.db.redis import redis_ping
+from app.db.redis import get_redis, redis_ping
 from app.db.session import AsyncSessionLocal
 from app.integrations.hermes import HermesClient, HermesError
 from app.integrations.openjarvis import (
@@ -303,6 +305,256 @@ async def _probe_hermes(
         )
 
 
+def _probe_external_storage(path_str: str) -> tuple[ServiceStatus, dict[str, Any]]:
+    raw = (path_str or "").strip()
+    if not raw:
+        return (
+            ServiceStatus(name="external_storage", status="disabled", enabled=False),
+            {
+                "external_storage_path": None,
+                "external_storage_mounted": None,
+                "external_storage_total_bytes": None,
+                "external_storage_free_bytes": None,
+                "external_storage_percent": None,
+            },
+        )
+    target = Path(raw).expanduser()
+    mounted = target.exists() and target.is_dir() and (os.path.ismount(target) or any(target.iterdir()) if target.exists() and target.is_dir() else False)
+    if not mounted:
+        return (
+            ServiceStatus(
+                name="external_storage",
+                status="offline",
+                enabled=True,
+                endpoint=str(target),
+                detail="External volume is not mounted",
+            ),
+            {
+                "external_storage_path": str(target),
+                "external_storage_mounted": False,
+                "external_storage_total_bytes": None,
+                "external_storage_free_bytes": None,
+                "external_storage_percent": None,
+            },
+        )
+    try:
+        du = shutil.disk_usage(target)
+        pct = round(((du.total - du.free) / du.total) * 100.0, 1) if du.total else None
+        return (
+            ServiceStatus(
+                name="external_storage",
+                status="ok",
+                enabled=True,
+                endpoint=str(target),
+                metadata={
+                    "free_gb": round(du.free / (1024**3), 1),
+                    "total_gb": round(du.total / (1024**3), 1),
+                    "used_percent": pct,
+                },
+            ),
+            {
+                "external_storage_path": str(target),
+                "external_storage_mounted": True,
+                "external_storage_total_bytes": du.total,
+                "external_storage_free_bytes": du.free,
+                "external_storage_percent": pct,
+            },
+        )
+    except OSError as exc:
+        return (
+            ServiceStatus(
+                name="external_storage",
+                status="offline",
+                enabled=True,
+                endpoint=str(target),
+                detail=str(exc)[:120],
+            ),
+            {
+                "external_storage_path": str(target),
+                "external_storage_mounted": False,
+                "external_storage_total_bytes": None,
+                "external_storage_free_bytes": None,
+                "external_storage_percent": None,
+            },
+        )
+
+
+async def _probe_docker() -> tuple[ServiceStatus, bool, list[dict[str, Any]]]:
+    """Inspect Docker containers and restart counts without a shell (2s timeout)."""
+    docker_bin = shutil.which("docker")
+    if not docker_bin:
+        return (
+            ServiceStatus(
+                name="docker",
+                status="offline",
+                enabled=True,
+                detail="docker CLI not installed",
+            ),
+            False,
+            [],
+        )
+    started = time.perf_counter()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            docker_bin,
+            "ps",
+            "-a",
+            "--format",
+            "{{.Names}}\t{{.State}}\t{{.Status}}\t{{.Image}}",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=2.0)
+        latency = round((time.perf_counter() - started) * 1000.0, 2)
+        if proc.returncode != 0:
+            err = stderr.decode("utf-8", errors="replace").strip().splitlines()
+            return (
+                ServiceStatus(
+                    name="docker",
+                    status="offline",
+                    enabled=True,
+                    latency_ms=latency,
+                    detail=(err[0] if err else "Docker daemon unavailable")[:140],
+                ),
+                False,
+                [],
+            )
+        containers: list[dict[str, Any]] = []
+        names: list[str] = []
+        for line in stdout.decode("utf-8", errors="replace").splitlines():
+            parts = line.split("\t")
+            if len(parts) < 4 or not parts[0].strip():
+                continue
+            name, state, status_txt, image = (p.strip() for p in parts[:4])
+            names.append(name)
+            containers.append(
+                {
+                    "name": name,
+                    "state": state,
+                    "status": status_txt,
+                    "image": image,
+                    "restart_count": 0,
+                }
+            )
+        if names:
+            try:
+                iproc = await asyncio.create_subprocess_exec(
+                    docker_bin,
+                    "inspect",
+                    "--format",
+                    "{{.Name}}\t{{.RestartCount}}",
+                    *names[:30],
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                iout, _ = await asyncio.wait_for(iproc.communicate(), timeout=2.0)
+                if iproc.returncode == 0:
+                    restarts: dict[str, int] = {}
+                    for ln in iout.decode("utf-8", errors="replace").splitlines():
+                        iparts = ln.split("\t")
+                        if len(iparts) >= 2:
+                            cname = iparts[0].strip().lstrip("/")
+                            try:
+                                restarts[cname] = int(iparts[1].strip())
+                            except ValueError:
+                                pass
+                    for c in containers:
+                        c["restart_count"] = restarts.get(c["name"], 0)
+            except (OSError, asyncio.TimeoutError):
+                pass
+
+        running_count = sum(1 for c in containers if c["state"].lower() == "running")
+        return (
+            ServiceStatus(
+                name="docker",
+                status="ok",
+                enabled=True,
+                latency_ms=latency,
+                metadata={"running": running_count, "total": len(containers)},
+            ),
+            True,
+            containers,
+        )
+    except (OSError, asyncio.TimeoutError) as exc:
+        return (
+            ServiceStatus(
+                name="docker",
+                status="offline",
+                enabled=True,
+                latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
+                detail=exc.__class__.__name__,
+            ),
+            False,
+            [],
+        )
+
+
+async def _probe_frontend(cfg: Settings) -> ServiceStatus:
+    # Probe static /favicon.ico with HEAD so SSR pages never recurse back into /jarvis/health.
+    base = f"http://127.0.0.1:{cfg.web_port}"
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            resp = await client.head(f"{base}/favicon.ico")
+            if resp.status_code == 405:
+                resp = await client.get(f"{base}/favicon.ico")
+        latency = round((time.perf_counter() - started) * 1000.0, 2)
+        return ServiceStatus(
+            name="frontend",
+            status="ok" if resp.status_code < 500 else "degraded",
+            enabled=True,
+            endpoint=base,
+            latency_ms=latency,
+            metadata={"http_status": resp.status_code},
+        )
+    except Exception as exc:  # noqa: BLE001
+        return ServiceStatus(
+            name="frontend",
+            status="offline",
+            enabled=True,
+            endpoint=base,
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            detail=exc.__class__.__name__,
+        )
+
+
+async def _probe_worker() -> ServiceStatus:
+    """Check Redis for active `devos:worker:*` heartbeats written by app.workers.runner."""
+    started = time.perf_counter()
+    try:
+        redis = get_redis()
+        keys = await redis.keys("devos:worker:*")
+        latency = round((time.perf_counter() - started) * 1000.0, 2)
+        worker_ids = [
+            (k.decode("utf-8") if isinstance(k, bytes) else str(k)).removeprefix("devos:worker:")
+            for k in (keys or [])
+        ]
+        if worker_ids:
+            return ServiceStatus(
+                name="worker",
+                status="ok",
+                enabled=True,
+                latency_ms=latency,
+                metadata={"active_workers": len(worker_ids), "worker_ids": worker_ids[:10]},
+            )
+        return ServiceStatus(
+            name="worker",
+            status="offline",
+            enabled=True,
+            latency_ms=latency,
+            detail="No active worker heartbeat (run `python -m app.workers.runner`)",
+            metadata={"active_workers": 0},
+        )
+    except Exception as exc:  # noqa: BLE001
+        return ServiceStatus(
+            name="worker",
+            status="offline",
+            enabled=True,
+            latency_ms=round((time.perf_counter() - started) * 1000.0, 2),
+            detail=exc.__class__.__name__,
+        )
+
+
 async def collect_runtime_health(
     *,
     settings: Settings | None = None,
@@ -310,11 +562,17 @@ async def collect_runtime_health(
     hermes_client: HermesClient | None = None,
     ollama_client: OllamaHealthClient | None = None,
     check_core_stores: bool = True,
+    check_host_services: bool | None = None,
 ) -> RuntimeHealthResponse:
+    from app.services.api_metrics import snapshot_api_metrics
+    from app.services.proactive.background import get_monitor_loop
+
     cfg = settings or get_settings()
     flags = get_feature_flags(cfg)
     telemetry = collect_system_telemetry()
+    telemetry.api_metrics = snapshot_api_metrics()
     active_runtime = resolve_active_runtime_name(cfg)
+    run_host_probes = check_core_stores if check_host_services is None else check_host_services
 
     services: list[ServiceStatus] = [
         ServiceStatus(name="devos_api", status="ok", endpoint=f"http://{cfg.api_host}:{cfg.api_port}")
@@ -335,6 +593,21 @@ async def collect_runtime_health(
             _probe_ollama(cfg, ollama_client),
         )
         services.extend([hermes_status, oj_status, ollama_status])
+
+    if run_host_probes:
+        ext_status, ext_fields = _probe_external_storage(cfg.external_storage_path)
+        for k, v in ext_fields.items():
+            setattr(telemetry, k, v)
+        (docker_status, docker_ok, docker_containers), frontend_status, worker_status = (
+            await asyncio.gather(
+                _probe_docker(),
+                _probe_frontend(cfg),
+                _probe_worker(),
+            )
+        )
+        telemetry.docker_available = docker_ok
+        telemetry.docker_containers = docker_containers
+        services.extend([ext_status, docker_status, frontend_status, worker_status])
 
     services.append(_voice_status(cfg))
 
@@ -366,4 +639,5 @@ async def collect_runtime_health(
         services=services,
         telemetry=telemetry,
         flags=flags,
+        monitor=get_monitor_loop().status(),
     )

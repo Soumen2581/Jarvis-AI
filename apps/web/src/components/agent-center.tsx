@@ -87,6 +87,9 @@ export function AgentCenter({
   const [expandedTrace, setExpandedTrace] = useState<string | null>(null);
   const [traceDetails, setTraceDetails] = useState<Record<string, unknown>>({});
   const [traceLoading, setTraceLoading] = useState<string | null>(null);
+  const [showLegacyOpenJarvis, setShowLegacyOpenJarvis] = useState(
+    initialCatalog?.openjarvis_status === "ok",
+  );
 
   const [hermesStatus, setHermesStatus] = useState<HermesStatus | null>(null);
   const [hermesSkills, setHermesSkills] = useState<HermesSkillsResponse | null>(null);
@@ -815,6 +818,68 @@ export function AgentCenter({
         onSelect={selectAgent}
       />
 
+      <Card>
+        <CardHeader
+          title="Live Agent Activity"
+          description="Relayed from Hermes & DevOS runtime over SSE."
+          action={
+            <Badge variant={connected ? "success" : "muted"}>
+              {connected ? "Live" : "Offline"}
+            </Badge>
+          }
+        />
+        <CardBody>
+          {agentEvents.length === 0 ? (
+            <p className="text-xs text-slate-400">
+              No live agent events yet. Start a run to inspect inference, tool, and trace steps.
+            </p>
+          ) : (
+            <ul className="max-h-64 space-y-1.5 overflow-y-auto text-xs">
+              {agentEvents.map((ev) => (
+                <li
+                  key={`${ev.id}-${ev.event}`}
+                  className="rounded-md border border-slate-400/10 bg-slate-950/60 px-2.5 py-1.5"
+                >
+                  <span className={`font-mono text-[11px] ${agentEventTone(ev.event)}`}>
+                    {ev.event}
+                  </span>
+                  {typeof ev.agent_id === "string" || typeof ev.tool === "string" ? (
+                    <p className="truncate text-[11px] text-slate-400">
+                      {[ev.agent_id, ev.tool].filter(Boolean).join(" · ")}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardBody>
+      </Card>
+
+      <div className="space-y-3">
+        {catalog?.openjarvis_status !== "ok" ? (
+          <button
+            type="button"
+            onClick={() => setShowLegacyOpenJarvis((v) => !v)}
+            aria-expanded={showLegacyOpenJarvis}
+            className="flex w-full items-center justify-between rounded-xl border border-slate-400/15 bg-[#0b1222]/60 px-4 py-3 text-left text-xs transition hover:border-slate-400/30"
+          >
+            <span className="inline-flex items-center gap-2 font-medium text-slate-200">
+              {showLegacyOpenJarvis ? (
+                <ChevronDown className="h-4 w-4 text-slate-400" />
+              ) : (
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              )}
+              Legacy OpenJarvis Rollback
+              <Badge variant="muted">{catalog?.openjarvis_status ?? "disabled"}</Badge>
+            </span>
+            <span className="font-mono text-[11px] text-slate-400">
+              {showLegacyOpenJarvis ? "Hide" : "Show"} blueprints, invoke &amp; traces
+            </span>
+          </button>
+        ) : null}
+
+        {showLegacyOpenJarvis || catalog?.openjarvis_status === "ok" ? (
+          <div className="space-y-4">
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {agents.map((agent) => {
           const isLive = Boolean(agent.metadata?.live);
@@ -857,8 +922,8 @@ export function AgentCenter({
         })}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <div className="grid gap-4">
+        <Card>
           <CardHeader
             title={`Invoke Agent · ${selectedId}`}
             description="Requires OpenJarvis running with OPENJARVIS_ENABLED=true and operator role."
@@ -934,43 +999,6 @@ export function AgentCenter({
             ) : null}
           </CardBody>
         </Card>
-
-        <Card>
-          <CardHeader
-            title="Live Agent Activity"
-            description="Relayed from Hermes & DevOS runtime over SSE."
-            action={
-              <Badge variant={connected ? "success" : "muted"}>
-                {connected ? "Live" : "Offline"}
-              </Badge>
-            }
-          />
-          <CardBody>
-            {agentEvents.length === 0 ? (
-              <p className="text-xs text-slate-400">
-                No live agent events yet. Start a run to inspect inference, tool, and trace steps.
-              </p>
-            ) : (
-              <ul className="max-h-64 space-y-1.5 overflow-y-auto text-xs">
-                {agentEvents.map((ev) => (
-                  <li
-                    key={`${ev.id}-${ev.event}`}
-                    className="rounded-md border border-slate-400/10 bg-slate-950/60 px-2.5 py-1.5"
-                  >
-                    <span className={`font-mono text-[11px] ${agentEventTone(ev.event)}`}>
-                      {ev.event}
-                    </span>
-                    {typeof ev.agent_id === "string" || typeof ev.tool === "string" ? (
-                      <p className="truncate text-[11px] text-slate-400">
-                        {[ev.agent_id, ev.tool].filter(Boolean).join(" · ")}
-                      </p>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardBody>
-        </Card>
       </div>
 
       <Card>
@@ -1022,6 +1050,9 @@ export function AgentCenter({
           )}
         </CardBody>
       </Card>
+          </div>
+        ) : null}
+      </div>
 
       {engineeringAgents.length > 0 ? (
         <div className="space-y-3">

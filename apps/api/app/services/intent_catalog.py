@@ -35,6 +35,12 @@ INTENT_ACTIONS: dict[str, dict[str, Any]] = {
         "requires_approval": False,
         "risk_level": "low",
     },
+    "project.continue": {
+        "domain": "developer",
+        "target_service": "assistant",
+        "requires_approval": False,
+        "risk_level": "low",
+    },
     "memory.upsert": {
         "domain": "memory",
         "target_service": "memory",

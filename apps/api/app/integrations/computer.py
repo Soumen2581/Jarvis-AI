@@ -69,18 +69,23 @@ class ComputerAdapter(IntegrationAdapter):
     async def status(self, *, user_id: UUID | None = None) -> IntegrationStatus:
         del user_id
         enabled = self.settings.effective_desktop_actions_enabled
+        has_backend = enabled and not isinstance(self.engine, DisabledComputerEngine)
         return IntegrationStatus(
             integration_id=self.id,
             kind=self.kind,
             display_name=self.display_name,
             enabled=enabled,
-            connected=False,
-            auth_configured=False,
+            connected=has_backend,
+            auth_configured=has_backend,
             message=(
                 "Desktop computer interaction remains disabled. "
                 "No unrestricted host control is available."
                 if not enabled
-                else "Computer flag enabled but no privileged desktop backend is configured."
+                else (
+                    "Gated macOS desktop backend enabled. Every action requires explicit human approval."
+                    if has_backend
+                    else "Computer flag enabled but no privileged desktop backend is configured."
+                )
             ),
             capabilities=self.list_capabilities(),
             permission_scopes=["computer_control"],
@@ -152,9 +157,100 @@ class ComputerAdapter(IntegrationAdapter):
         )
 
 
+class MacOSDesktopEngine(ComputerInteractionEngine):
+    """Strictly gated macOS desktop backend (only active when DESKTOP_ACTIONS_ENABLED=true).
+
+    Every call reaches this engine only after `ComputerAdapter.invoke` verifies
+    `effective_desktop_actions_enabled` and explicit `approved=True`.
+    """
+
+    _APP_NAME_RE = __import__("re").compile(r"^[A-Za-z0-9 ._\-]{1,64}$")
+
+    async def execute(self, action: ComputerAction) -> ComputerActionResult:
+        import asyncio
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        if sys.platform != "darwin":
+            return ComputerActionResult(
+                ok=False,
+                action=action.action,
+                executed=False,
+                message="MacOSDesktopEngine is only available on macOS.",
+            )
+
+        if action.action == ComputerActionType.DESKTOP_SCREENSHOT:
+            out_path = Path(tempfile.gettempdir()) / "devos-desktop-capture.png"
+            proc = await asyncio.create_subprocess_exec(
+                "screencapture",
+                "-x",
+                str(out_path),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+            if proc.returncode != 0 or not out_path.is_file():
+                return ComputerActionResult(
+                    ok=False,
+                    action=action.action,
+                    executed=True,
+                    message=f"screencapture failed: {stderr.decode('utf-8', 'ignore').strip() or 'check Screen Recording permission'}",
+                )
+            return ComputerActionResult(
+                ok=True,
+                action=action.action,
+                executed=True,
+                message=f"Captured desktop screenshot ({out_path.stat().st_size} bytes).",
+                evidence={"path": str(out_path), "size_bytes": out_path.stat().st_size},
+            )
+
+        if action.action == ComputerActionType.DESKTOP_FOCUS:
+            app_name = (action.target or "").strip()
+            if not app_name or not self._APP_NAME_RE.match(app_name):
+                return ComputerActionResult(
+                    ok=False,
+                    action=action.action,
+                    executed=False,
+                    message="Invalid application name for desktop_focus.",
+                )
+            proc = await asyncio.create_subprocess_exec(
+                "osascript",
+                "-e",
+                f'tell application "{app_name}" to activate',
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+            if proc.returncode != 0:
+                return ComputerActionResult(
+                    ok=False,
+                    action=action.action,
+                    executed=True,
+                    message=f"osascript failed: {stderr.decode('utf-8', 'ignore').strip() or 'check Accessibility permission'}",
+                )
+            return ComputerActionResult(
+                ok=True,
+                action=action.action,
+                executed=True,
+                message=f"Focused application: {app_name}.",
+                evidence={"app_name": app_name},
+            )
+
+        return ComputerActionResult(
+            ok=False,
+            action=action.action,
+            executed=False,
+            message=f"Unsupported computer action: {action.action}",
+        )
+
+
 def get_computer_engine() -> ComputerInteractionEngine:
+    import sys
+
     settings = get_settings()
     if not settings.effective_desktop_actions_enabled:
         return DisabledComputerEngine()
-    # No privileged desktop backend ships in Phase 6.
+    if sys.platform == "darwin":
+        return MacOSDesktopEngine()
     return DisabledComputerEngine()

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,11 +8,13 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Input, Label, Select, TextArea } from "@/components/ui/input";
 import {
   api,
+  type Conversation,
   type Project,
   type VoiceReply,
   type VoiceStatus,
 } from "@/lib/api";
 import { useJarvisStream } from "@/lib/use-jarvis-stream";
+import { useWakeWord } from "@/lib/use-wake-word";
 
 type UiState =
   | "idle"
@@ -39,57 +42,6 @@ type SinkCapableAudio = HTMLAudioElement & {
 
 const VAD_SPEECH_THRESHOLD = 0.025;
 const VAD_SILENCE_MS = 1500;
-const WAKE_SPEECH_THRESHOLD = 0.018;
-const WAKE_MIN_SPEECH_MS = 280;
-const WAKE_MIN_BYTES = 1500;
-const WAKE_WORD_RE = /\b(?:hey[\s,]+|ok(?:ay)?[\s,]+|yo[\s,]+)?(?:jarvis|j\.a\.r\.v\.i\.s\.?)\b/i;
-
-function extractWakeCommand(raw: string): { matched: boolean; command: string } {
-  const cleaned = raw.trim();
-  const match = WAKE_WORD_RE.exec(cleaned);
-  if (!match) return { matched: false, command: "" };
-  const after = cleaned
-    .slice(match.index + match[0].length)
-    .replace(/^[\s,.:;!?-]+/, "")
-    .trim();
-  return { matched: true, command: after };
-}
-
-function isNonSpeechTranscript(raw: string): boolean {
-  const t = raw.trim();
-  if (!t) return true;
-  if (/^[\[(][^\]\)]+[\])]$/.test(t)) return true;
-  return /^(blank_audio|silence|music|applause|inaudible|you\.?|thank you\.?)$/i.test(t);
-}
-
-function playWakeChime(): void {
-  if (typeof window === "undefined") return;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return;
-  try {
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const notes = [587.33, 880]; // D5 -> A5 crisp confirmation
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + idx * 0.075);
-      gain.gain.setValueAtTime(0.0001, now + idx * 0.075);
-      gain.gain.exponentialRampToValueAtTime(0.07, now + idx * 0.075 + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.075 + 0.14);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.075);
-      osc.stop(now + idx * 0.075 + 0.15);
-    });
-    window.setTimeout(() => void ctx.close().catch(() => undefined), 400);
-  } catch {
-    // ignore autoplay restriction
-  }
-}
 
 function preferredRecorderMime(): string {
   if (typeof MediaRecorder === "undefined") return "";
@@ -114,6 +66,9 @@ export function VoiceConsole({
   const [status, setStatus] = useState(initialStatus);
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
   const [sessionId] = useState(() => `voice-ui-${uid().slice(0, 12)}`);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationId, setConversationId] = useState<string>("");
+  const [threadPersisted, setThreadPersisted] = useState<boolean | null>(null);
   const [turns, setTurns] = useState<LocalTurn[]>([]);
   const [streamingText, setStreamingText] = useState("");
   const [streamingMeta, setStreamingMeta] = useState<{ runtime?: string; model?: string } | null>(null);
@@ -129,10 +84,11 @@ export function VoiceConsole({
   const [ttsVoice, setTtsVoice] = useState(initialStatus?.tts_voices?.[0] ?? "Daniel");
   const [ttsSpeed, setTtsSpeed] = useState(1);
 
-  const [wakeEnabled, setWakeEnabled] = useState(false);
-  const [wakeAwaitingCommand, setWakeAwaitingCommand] = useState(false);
-  const [wakeMicLevel, setWakeMicLevel] = useState(0);
-  const [wakeNote, setWakeNote] = useState<string | null>(null);
+  const wake = useWakeWord();
+  const wakeEnabled = wake.enabled;
+  const wakeAwaitingCommand = wake.awaitingCommand;
+  const wakeMicLevel = wake.micLevel;
+  const wakeNote = wake.note;
 
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
@@ -154,15 +110,6 @@ export function VoiceConsole({
     vadAutoStopRef.current = vadAutoStop;
   }, [vadAutoStop]);
 
-  const wakeEnabledRef = useRef(false);
-  const wakeAwaitingRef = useRef(false);
-  const wakeBusyRef = useRef(false);
-  const wakeStreamRef = useRef<MediaStream | null>(null);
-  const wakeCtxRef = useRef<AudioContext | null>(null);
-  const wakeRafRef = useRef<number | null>(null);
-  const wakeRecRef = useRef<MediaRecorder | null>(null);
-  const wakeCooldownUntilRef = useRef(0);
-  const wakeCommandDeadlineRef = useRef(0);
   const submitTextRef = useRef<(overrideText?: string) => Promise<void>>(async () => undefined);
 
   const sendOrbState = useCallback(
@@ -199,6 +146,43 @@ export function VoiceConsole({
       // Browser blocked device enumeration prior to permission
     }
   }, []);
+
+  const refreshConversations = useCallback(async () => {
+    try {
+      const list = await api.assistant.listConversations(projectId || undefined);
+      setConversations(list.slice(0, 20));
+    } catch {
+      // DB may be offline; voice falls back cleanly to stateless streaming.
+    }
+  }, [projectId]);
+
+  const selectConversation = useCallback(async (id: string) => {
+    setConversationId(id);
+    if (!id) {
+      setTurns([]);
+      setThreadPersisted(null);
+      return;
+    }
+    try {
+      const conv = await api.assistant.getConversation(id);
+      setThreadPersisted(true);
+      const loaded: LocalTurn[] = (conv.messages ?? [])
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .slice(-24)
+        .map((m) => ({
+          id: m.id,
+          role: m.role as "user" | "assistant",
+          text: m.content,
+        }));
+      setTurns(loaded);
+    } catch {
+      setError("Could not load selected conversation.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshConversations();
+  }, [refreshConversations]);
 
   useEffect(() => {
     let active = true;
@@ -259,52 +243,30 @@ export function VoiceConsole({
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
       audioRef.current = null;
-      wakeCooldownUntilRef.current = performance.now() + 500;
+      wake.bumpCooldown(500);
     }
-  }, []);
+  }, [wake]);
 
-  const stopWakeListener = useCallback(async () => {
-    wakeEnabledRef.current = false;
-    wakeAwaitingRef.current = false;
-    setWakeEnabled(false);
-    setWakeAwaitingCommand(false);
-    setWakeMicLevel(0);
-    setWakeNote(null);
-    if (wakeRafRef.current !== null) {
-      cancelAnimationFrame(wakeRafRef.current);
-      wakeRafRef.current = null;
-    }
-    const rec = wakeRecRef.current;
-    wakeRecRef.current = null;
-    if (rec && rec.state !== "inactive") {
-      rec.ondataavailable = null;
-      rec.onstop = null;
-      try {
-        rec.stop();
-      } catch {
-        // ignore already stopped
-      }
-    }
-    if (wakeCtxRef.current) {
-      try {
-        await wakeCtxRef.current.close();
-      } catch {
-        // ignore already closed
-      }
-      wakeCtxRef.current = null;
-    }
-    wakeStreamRef.current?.getTracks().forEach((t) => t.stop());
-    wakeStreamRef.current = null;
-  }, []);
-
+  // Bind shell-wide wake-word command handler & busy guard while mounted on /voice.
+  // Intentionally do NOT call wake.stop() on unmount so listening persists across routes.
   useEffect(() => {
+    wake.setCommandHandler(async (cmd) => {
+      await submitTextRef.current(cmd);
+    });
+    wake.setBusyChecker(
+      () =>
+        audioRef.current !== null ||
+        abortRef.current !== null ||
+        mediaRef.current?.state === "recording",
+    );
     return () => {
+      wake.setCommandHandler(null);
+      wake.setBusyChecker(null);
       abortRef.current?.abort();
       stopSpeech();
-      void stopWakeListener();
       void stopTracks();
     };
-  }, [stopSpeech, stopTracks, stopWakeListener]);
+  }, [stopSpeech, stopTracks, wake]);
 
   const playSpeech = useCallback(
     async (speech: VoiceReply["speech"]) => {
@@ -333,13 +295,13 @@ export function VoiceConsole({
       };
       audio.onended = () => {
         audioRef.current = null;
-        wakeCooldownUntilRef.current = performance.now() + 500;
+        wake.bumpCooldown(500);
         setUiState("idle");
         sendOrbState("idle");
       };
       audio.onerror = () => {
         audioRef.current = null;
-        wakeCooldownUntilRef.current = performance.now() + 500;
+        wake.bumpCooldown(500);
         setError("Audio playback failed — text reply is still available.");
         setUiState("error");
         sendOrbState("voice.error", { detail: "Audio playback failed" });
@@ -509,10 +471,7 @@ export function VoiceConsole({
     if (recordingActive) {
       await cancelRecording();
     }
-    if (wakeAwaitingRef.current) {
-      wakeAwaitingRef.current = false;
-      setWakeAwaitingCommand(false);
-    }
+    wake.cancelAwaiting();
     setStreamingText("");
     setStreamingMeta(null);
     setUiState("interrupted");
@@ -523,214 +482,17 @@ export function VoiceConsole({
     }
   }
 
-  async function startWakeListener() {
-    if (!status?.stt_configured) {
+  async function toggleWakeListener() {
+    if (!wake.enabled && !status?.stt_configured) {
       setError("Speech-to-text must be configured before enabling wake-word listening.");
       return;
     }
     setError(null);
-    if (recordingActive) {
+    if (!wake.enabled && recordingActive) {
       await cancelRecording();
     }
-    await stopWakeListener();
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setError("Microphone API unavailable in this browser.");
-        return;
-      }
-      const audioConstraint: MediaTrackConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        ...(selectedMicId ? { deviceId: { exact: selectedMicId } } : {}),
-      };
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
-      wakeStreamRef.current = stream;
-      await refreshDevices();
-
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) {
-        await stopWakeListener();
-        setError("Web Audio API unavailable in this browser.");
-        return;
-      }
-      const ctx = new AudioCtx();
-      wakeCtxRef.current = ctx;
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 1024;
-      source.connect(analyser);
-      const buf = new Float32Array(analyser.fftSize);
-
-      wakeEnabledRef.current = true;
-      wakeAwaitingRef.current = false;
-      setWakeEnabled(true);
-      setWakeAwaitingCommand(false);
-      setWakeNote('Say "Hey Jarvis" or "Jarvis, …"');
-
-      let snippetStartedAt = 0;
-      let speechMs = 0;
-      let lastSpeechAt = 0;
-      let lastTickAt = performance.now();
-      let lastUiLevelAt = 0;
-
-      const beginSnippet = (now: number) => {
-        if (!wakeStreamRef.current || wakeRecRef.current) return;
-        const mime = preferredRecorderMime();
-        const rec = mime
-          ? new MediaRecorder(wakeStreamRef.current, { mimeType: mime })
-          : new MediaRecorder(wakeStreamRef.current);
-        const chunks: Blob[] = [];
-        const wasAwaiting = wakeAwaitingRef.current;
-        snippetStartedAt = now;
-        speechMs = 0;
-        lastSpeechAt = now;
-
-        rec.ondataavailable = (ev) => {
-          if (ev.data.size > 0) chunks.push(ev.data);
-        };
-        rec.onstop = () => {
-          wakeRecRef.current = null;
-          if (!wakeEnabledRef.current) return;
-          const capturedSpeechMs = speechMs;
-          const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-          if (capturedSpeechMs < WAKE_MIN_SPEECH_MS || blob.size < WAKE_MIN_BYTES) return;
-
-          wakeBusyRef.current = true;
-          void (async () => {
-            try {
-              const res = await api.voice.transcribeDirect(blob, undefined, {
-                quiet: !wasAwaiting,
-              });
-              const text = (res.text || "").trim();
-              if (!wakeEnabledRef.current || isNonSpeechTranscript(text)) return;
-
-              if (wasAwaiting) {
-                wakeAwaitingRef.current = false;
-                setWakeAwaitingCommand(false);
-                setWakeNote(`Heard: "${text}"`);
-                await submitTextRef.current(text);
-                if (wakeEnabledRef.current) {
-                  setWakeNote('Say "Hey Jarvis" or "Jarvis, …"');
-                }
-                return;
-              }
-
-              const { matched, command } = extractWakeCommand(text);
-              if (!matched) return;
-
-              playWakeChime();
-              if (command && !isNonSpeechTranscript(command)) {
-                setWakeNote(`Wake matched → "${command}"`);
-                sendOrbState("voice.listening", {
-                  audio_level: 0.35,
-                  detail: `wake · ${command.slice(0, 60)}`,
-                });
-                await submitTextRef.current(command);
-                if (wakeEnabledRef.current) {
-                  setWakeNote('Say "Hey Jarvis" or "Jarvis, …"');
-                }
-              } else {
-                wakeAwaitingRef.current = true;
-                setWakeAwaitingCommand(true);
-                wakeCommandDeadlineRef.current = performance.now() + 9000;
-                setWakeNote("Yes? Speak your command…");
-                sendOrbState("voice.listening", {
-                  audio_level: 0.25,
-                  detail: "wake word detected · listening",
-                });
-              }
-            } catch {
-              // Silent in standby so ambient noise doesn't flash errors
-              if (wasAwaiting) {
-                wakeAwaitingRef.current = false;
-                setWakeAwaitingCommand(false);
-                sendOrbState("idle");
-              }
-            } finally {
-              wakeBusyRef.current = false;
-              wakeCooldownUntilRef.current = Math.max(
-                wakeCooldownUntilRef.current,
-                performance.now() + 250,
-              );
-            }
-          })();
-        };
-        wakeRecRef.current = rec;
-        rec.start(200);
-      };
-
-      const tick = () => {
-        if (!wakeEnabledRef.current || !wakeStreamRef.current) return;
-        const now = performance.now();
-        const dt = Math.min(200, Math.max(0, now - lastTickAt));
-        lastTickAt = now;
-
-        analyser.getFloatTimeDomainData(buf);
-        let sum = 0;
-        for (let i = 0; i < buf.length; i += 1) {
-          sum += buf[i] * buf[i];
-        }
-        const rms = Math.sqrt(sum / buf.length);
-        const normalized = Math.min(1, rms * 6);
-        if (now - lastUiLevelAt >= 100) {
-          lastUiLevelAt = now;
-          setWakeMicLevel(normalized);
-        }
-
-        const playbackActive = audioRef.current !== null || abortRef.current !== null;
-        const manualPttActive = mediaRef.current?.state === "recording";
-        if (wakeBusyRef.current || playbackActive || manualPttActive || now < wakeCooldownUntilRef.current) {
-          wakeRafRef.current = requestAnimationFrame(tick);
-          return;
-        }
-
-        if (wakeAwaitingRef.current && !wakeRecRef.current && now > wakeCommandDeadlineRef.current) {
-          wakeAwaitingRef.current = false;
-          setWakeAwaitingCommand(false);
-          setWakeNote('Timed out — say "Hey Jarvis"');
-          sendOrbState("idle");
-        }
-
-        if (rms >= WAKE_SPEECH_THRESHOLD) {
-          if (!wakeRecRef.current) {
-            beginSnippet(now);
-          }
-          speechMs += dt;
-          lastSpeechAt = now;
-        } else if (wakeRecRef.current) {
-          const silenceLimit = wakeAwaitingRef.current ? 1400 : 850;
-          const maxDuration = wakeAwaitingRef.current ? 12000 : 8000;
-          if (now - lastSpeechAt >= silenceLimit || now - snippetStartedAt >= maxDuration) {
-            try {
-              wakeRecRef.current.stop();
-            } catch {
-              wakeRecRef.current = null;
-            }
-          }
-        }
-
-        wakeRafRef.current = requestAnimationFrame(tick);
-      };
-      wakeRafRef.current = requestAnimationFrame(tick);
-    } catch (err) {
-      await stopWakeListener();
-      const msg =
-        err instanceof Error ? `Microphone permission/error: ${err.message}` : "Microphone permission denied";
-      setError(msg);
-      sendOrbState("voice.error", { detail: msg });
-    }
-  }
-
-  async function toggleWakeListener() {
-    if (wakeEnabledRef.current) {
-      await stopWakeListener();
-      sendOrbState("idle");
-    } else {
-      await startWakeListener();
-    }
+    await wake.toggle({ deviceId: selectedMicId, sessionId });
+    await refreshDevices();
   }
 
   async function submitText(overrideText?: string) {
@@ -762,6 +524,9 @@ export function VoiceConsole({
         body: JSON.stringify({
           text,
           session_id: sessionId,
+          conversation_id: conversationId || undefined,
+          project_id: projectId || undefined,
+          persist: true,
           speak: autoSpeak,
           tts_voice: ttsVoice,
           tts_speed: ttsSpeed,
@@ -799,6 +564,12 @@ export function VoiceConsole({
           }
           if (eventName === "status") {
             const phase = String(parsed.phase ?? "");
+            if (typeof parsed.conversation_id === "string" && parsed.conversation_id) {
+              setConversationId(parsed.conversation_id);
+            }
+            if (typeof parsed.persisted === "boolean") {
+              setThreadPersisted(parsed.persisted);
+            }
             if (phase === "reasoning") setUiState("reasoning");
             else if (phase === "routing" || phase === "synthesizing") setUiState("processing");
           } else if (eventName === "delta") {
@@ -809,6 +580,12 @@ export function VoiceConsole({
             setStreamingText(accumulated);
             setStreamingMeta({ runtime: resolvedRuntime, model: resolvedModel });
             setUiState("reasoning");
+          } else if (eventName === "message") {
+            if (!accumulated && typeof parsed.content === "string" && parsed.content) {
+              accumulated = parsed.content;
+            }
+            if (typeof parsed.runtime === "string") resolvedRuntime = parsed.runtime;
+            if (typeof parsed.model === "string") resolvedModel = parsed.model;
           } else if (eventName === "audio") {
             pendingSpeech = parsed as VoiceReply["speech"];
           } else if (eventName === "error") {
@@ -819,6 +596,12 @@ export function VoiceConsole({
             setUiState("interrupted");
           } else if (eventName === "done") {
             finishedOk = Boolean(parsed.ok);
+            if (typeof parsed.conversation_id === "string" && parsed.conversation_id) {
+              setConversationId(parsed.conversation_id);
+            }
+            if (typeof parsed.persisted === "boolean") {
+              setThreadPersisted(parsed.persisted);
+            }
             if (!accumulated && typeof parsed.text === "string") {
               accumulated = parsed.text;
             }
@@ -841,6 +624,9 @@ export function VoiceConsole({
       }
       setStreamingText("");
       setStreamingMeta(null);
+      if (finishedOk) {
+        void refreshConversations();
+      }
 
       if (finishedOk && autoSpeak && pendingSpeech) {
         await playSpeech(pendingSpeech);
@@ -910,6 +696,11 @@ export function VoiceConsole({
               <Badge variant={wakeEnabled ? "success" : "muted"}>
                 wake-word: {wakeEnabled ? (wakeAwaitingCommand ? "listening" : "on") : "off"}
               </Badge>
+              {threadPersisted !== null ? (
+                <Badge variant={threadPersisted ? "success" : "warning"}>
+                  thread: {threadPersisted ? "saved" : "stateless"}
+                </Badge>
+              ) : null}
             </div>
           ) : null}
 
@@ -963,7 +754,9 @@ export function VoiceConsole({
             </div>
           ) : null}
 
-          {error ? <p className="text-xs text-rose-300 break-words">{error}</p> : null}
+          {error || wake.error ? (
+            <p className="text-xs text-rose-300 break-words">{error ?? wake.error}</p>
+          ) : null}
 
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="default">{uiState}</Badge>
@@ -1099,6 +892,57 @@ export function VoiceConsole({
           ) : null}
 
           <div>
+            <Label htmlFor="voice-thread">Shared conversation</Label>
+            <div className="flex gap-1.5">
+              <Select
+                id="voice-thread"
+                value={conversationId}
+                onChange={(e) => void selectConversation(e.target.value)}
+              >
+                <option value="">Auto (latest voice thread)</option>
+                {conversations.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title.slice(0, 42)} ({c.channel})
+                  </option>
+                ))}
+              </Select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const created = await api.assistant.createConversation({
+                      project_id: projectId || undefined,
+                      title: "Voice conversation",
+                      channel: "voice",
+                    });
+                    setConversationId(created.id);
+                    setTurns([]);
+                    setThreadPersisted(true);
+                    void refreshConversations();
+                  } catch {
+                    setConversationId("");
+                    setTurns([]);
+                  }
+                }}
+              >
+                New
+              </Button>
+            </div>
+            {conversationId ? (
+              <div className="mt-1">
+                <Link
+                  href="/assistant"
+                  className="text-[11px] text-[#53DFFF] hover:underline"
+                >
+                  Open shared thread in Assistant →
+                </Link>
+              </div>
+            ) : null}
+          </div>
+
+          <div>
             <Label htmlFor="mic-device">Microphone input</Label>
             <Select
               id="mic-device"
@@ -1179,10 +1023,11 @@ export function VoiceConsole({
           <div className="rounded-md border border-slate-400/15 bg-slate-950/60 p-2.5 text-[11px] leading-relaxed text-slate-400">
             <p className="font-medium text-slate-300">Safety guarantees</p>
             <p className="mt-1">
-              Wake-word listening starts off by default and stays 100% local while this tab is
-              open — silence uses zero transcription calls, and non-wake speech is discarded
-              without leaving your Mac. Microphone capture stops immediately when you click Stop,
-              turn off wake-word, or leave the page. Speech never bypasses approvals.
+              Wake-word listening starts off by default on reload and stays 100% local across
+              DevOS views while this tab is open — silence uses zero transcription calls, and
+              non-wake speech is discarded without leaving your Mac. Microphone capture stops
+              immediately when you click Stop, turn off the header pill, or close the tab. Speech
+              never bypasses approvals.
             </p>
           </div>
         </CardBody>

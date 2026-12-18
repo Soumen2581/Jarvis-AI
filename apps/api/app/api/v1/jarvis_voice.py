@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
@@ -74,9 +75,45 @@ class VoiceStreamRequest(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
     session_id: str | None = Field(default=None, max_length=128)
     conversation_id: str | None = Field(default=None, max_length=128)
+    project_id: str | None = Field(default=None, max_length=128)
+    persist: bool = True
     speak: bool = True
     tts_voice: str | None = Field(default=None, max_length=64)
     tts_speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+@asynccontextmanager
+async def _open_optional_db(request: Request) -> AsyncIterator[AsyncSession | None]:
+    """Yield an AsyncSession honoring FastAPI dependency overrides, or None if DB is offline."""
+    dep = request.app.dependency_overrides.get(get_db, get_db)
+    gen = dep()
+    session: AsyncSession | None = None
+    try:
+        session = await anext(gen)
+    except Exception:  # noqa: BLE001
+        try:
+            await gen.aclose()
+        except Exception:  # noqa: BLE001
+            pass
+        yield None
+        return
+
+    try:
+        yield session
+    except BaseException as exc:
+        try:
+            await gen.athrow(exc)
+        except StopAsyncIteration:
+            return
+        except BaseException:
+            raise
+    else:
+        try:
+            await anext(gen)
+        except StopAsyncIteration:
+            pass
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _require_voice_enabled(settings: Settings) -> None:
@@ -227,30 +264,232 @@ async def speak_direct(
 async def stream_voice_turn(
     payload: VoiceStreamRequest,
     request: Request,
-    _principal: AuthPrincipal = Depends(require_operator),
+    principal: AuthPrincipal = Depends(require_operator),
     settings: Settings = Depends(get_settings),
     _rate: None = Depends(enforce_jarvis_rate_limit),
 ) -> StreamingResponse:
-    """Stream a voice utterance through Hermes and optionally synthesize TTS playback."""
+    """Stream a voice utterance through the unified DevOS Assistant + Hermes pipeline.
+
+    When PostgreSQL is reachable and ``persist=True``, resolves/creates a shared
+    ``Conversation`` and delegates to ``AssistantService.stream_message(..., channel="voice")``
+    so voice and text share the exact same history, memory, and intent routing.
+    Falls back cleanly to stateless Hermes streaming when PostgreSQL is offline.
+    """
     _require_voice_enabled(settings)
     text = payload.text.strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Utterance cannot be empty.")
 
     session_id = payload.session_id or f"voice-ui-{uuid4().hex[:12]}"
-    session_key = session_key_for_conversation(payload.conversation_id or session_id)
     active_runtime = resolve_active_runtime_name(settings)
+
+    def _parse_uuid(raw: str | None) -> UUID | None:
+        if not raw or not raw.strip():
+            return None
+        try:
+            return UUID(raw.strip())
+        except ValueError:
+            return None
+
+    async def _synthesize_and_emit(
+        full_text: str,
+        cancel_token: Any,
+        hub: Any,
+        runtime_name: str,
+    ) -> tuple[bool, str | None]:
+        """Return (interrupted, sse_audio_frame_or_None)."""
+        if not payload.speak or cancel_token.is_set():
+            return False, None
+        tts = get_tts_provider(settings)
+        speech = await tts.synthesize(full_text, voice=payload.tts_voice, speed=payload.tts_speed)
+        if cancel_token.is_set():
+            hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail="voice · interrupted")
+            return True, None
+        return False, _sse("audio", speech.model_dump(mode="json"))
 
     async def _gen() -> AsyncIterator[str]:
         hub = get_event_hub()
         cancel_token = hub.register_cancel_token(session_id)
         terminal = False
         collected: list[str] = []
+        message_fallback_text = ""
         model = settings.hermes_default_model or "jarvis-hermes"
         resolved_model = model
+        resolved_conv_id: str | None = payload.conversation_id
+        persisted = False
+
         try:
+            # 1) Unified persisted path via AssistantService when DB is reachable.
+            if payload.persist:
+                async with _open_optional_db(request) as db:
+                    if db is not None:
+                        try:
+                            svc = AssistantService(db)
+                            req_conv_uuid = _parse_uuid(payload.conversation_id)
+                            req_proj_uuid = _parse_uuid(payload.project_id)
+                            conv = None
+                            if req_conv_uuid is not None:
+                                try:
+                                    conv = await svc.get_conversation(
+                                        req_conv_uuid,
+                                        user_id=principal.user_id,
+                                        auth_source=principal.auth_source,
+                                    )
+                                except Exception:  # noqa: BLE001
+                                    conv = None
+                            if conv is None:
+                                existing = await svc.list_conversations(
+                                    user_id=principal.user_id,
+                                    project_id=req_proj_uuid,
+                                    limit=10,
+                                    auth_source=principal.auth_source,
+                                )
+                                conv = next(
+                                    (c for c in existing if getattr(c, "channel", None) == "voice"),
+                                    None,
+                                )
+                            if conv is None:
+                                conv = await svc.create_conversation(
+                                    user_id=principal.user_id,
+                                    project_id=req_proj_uuid,
+                                    title=text[:80],
+                                    channel="voice",
+                                )
+                            resolved_conv_id = str(conv.id)
+                            persisted = True
+                        except Exception:  # noqa: BLE001
+                            persisted = False
+
+                        if persisted and resolved_conv_id is not None:
+                            conv_cancel_key = f"conv:{resolved_conv_id}"
+                            yield _sse(
+                                "status",
+                                {
+                                    "phase": "routing",
+                                    "runtime": active_runtime,
+                                    "session_id": session_id,
+                                    "conversation_id": resolved_conv_id,
+                                    "persisted": True,
+                                },
+                            )
+                            async for ev in svc.stream_message(
+                                UUID(resolved_conv_id),
+                                text=text,
+                                user_id=principal.user_id,
+                                auth_source=principal.auth_source,
+                                confirm_execution=False,
+                                channel="voice",
+                            ):
+                                if cancel_token.is_set() or await request.is_disconnected():
+                                    hub.trigger_cancel(conv_cancel_key)
+                                    terminal = True
+                                    hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail="voice · interrupted")
+                                    yield _sse(
+                                        "interrupted",
+                                        {
+                                            "session_id": session_id,
+                                            "conversation_id": resolved_conv_id,
+                                            "runtime": active_runtime,
+                                        },
+                                    )
+                                    yield _sse(
+                                        "done",
+                                        {
+                                            "ok": False,
+                                            "interrupted": True,
+                                            "runtime": active_runtime,
+                                            "conversation_id": resolved_conv_id,
+                                            "persisted": True,
+                                        },
+                                    )
+                                    return
+                                ev_name = ev.get("event")
+                                ev_data = ev.get("data") or {}
+                                if ev_name == "status":
+                                    phase = ev_data.get("phase")
+                                    mapped_phase = "reasoning" if phase == "streaming" else phase
+                                    if ev_data.get("model"):
+                                        resolved_model = str(ev_data["model"])
+                                    yield _sse(
+                                        "status",
+                                        {
+                                            "phase": mapped_phase,
+                                            "runtime": ev_data.get("runtime") or active_runtime,
+                                            "model": resolved_model,
+                                            "session_id": session_id,
+                                            "conversation_id": resolved_conv_id,
+                                            "persisted": True,
+                                        },
+                                    )
+                                elif ev_name == "delta":
+                                    tok = str(ev_data.get("delta") or "")
+                                    if ev_data.get("model"):
+                                        resolved_model = str(ev_data["model"])
+                                    if tok:
+                                        collected.append(tok)
+                                        yield _sse(
+                                            "delta",
+                                            {
+                                                "delta": tok,
+                                                "runtime": ev_data.get("runtime") or active_runtime,
+                                                "model": resolved_model,
+                                            },
+                                        )
+                                elif ev_name == "message":
+                                    if ev_data.get("content"):
+                                        message_fallback_text = str(ev_data["content"])
+                                    if ev_data.get("model"):
+                                        resolved_model = str(ev_data["model"])
+                                    yield _sse("message", ev_data)
+                                elif ev_name == "error":
+                                    yield _sse("error", ev_data)
+
+                            full_text = (
+                                "".join(collected).strip()
+                                or message_fallback_text.strip()
+                                or "I could not generate a reply."
+                            )
+                            if payload.speak and not cancel_token.is_set():
+                                yield _sse("status", {"phase": "synthesizing", "runtime": active_runtime})
+                            interrupted, audio_frame = await _synthesize_and_emit(
+                                full_text, cancel_token, hub, active_runtime
+                            )
+                            if interrupted:
+                                terminal = True
+                                yield _sse("interrupted", {"session_id": session_id, "conversation_id": resolved_conv_id, "runtime": active_runtime})
+                                yield _sse("done", {"ok": False, "interrupted": True, "runtime": active_runtime, "conversation_id": resolved_conv_id, "persisted": True})
+                                return
+                            if audio_frame:
+                                yield audio_frame
+
+                            terminal = True
+                            hub.set_orb_state(AssistantOrbState.IDLE)
+                            yield _sse(
+                                "done",
+                                {
+                                    "ok": True,
+                                    "runtime": active_runtime,
+                                    "model": resolved_model,
+                                    "session_id": session_id,
+                                    "conversation_id": resolved_conv_id,
+                                    "persisted": True,
+                                    "text": full_text,
+                                },
+                            )
+                            return
+
+            # 2) Stateless degraded fallback when DB is offline or persist=False.
+            session_key = session_key_for_conversation(payload.conversation_id or session_id)
             hub.set_orb_state(AssistantOrbState.PROCESSING, detail="voice · routing")
-            yield _sse("status", {"phase": "routing", "runtime": active_runtime, "session_id": session_id})
+            yield _sse(
+                "status",
+                {
+                    "phase": "routing",
+                    "runtime": active_runtime,
+                    "session_id": session_id,
+                    "persisted": False,
+                },
+            )
 
             if active_runtime != "hermes" or not settings.hermes_configured:
                 msg = (
@@ -260,13 +499,13 @@ async def stream_voice_turn(
                 terminal = True
                 hub.set_orb_state(AssistantOrbState.ERROR, detail=msg[:160])
                 yield _sse("error", {"detail": msg, "runtime": active_runtime})
-                yield _sse("done", {"ok": False, "runtime": active_runtime})
+                yield _sse("done", {"ok": False, "runtime": active_runtime, "persisted": False})
                 return
 
             client = HermesClient.from_settings(settings)
             hub.publish("assistant.thinking", {"source": "browser_voice", "session_id": session_id, "runtime": "hermes"})
             hub.set_orb_state(AssistantOrbState.REASONING, detail=f"hermes · voice · {model}")
-            yield _sse("status", {"phase": "reasoning", "runtime": "hermes", "model": model})
+            yield _sse("status", {"phase": "reasoning", "runtime": "hermes", "model": model, "persisted": False})
 
             messages = AssistantService._build_hermes_messages(
                 text=text,
@@ -283,7 +522,7 @@ async def stream_voice_turn(
                     terminal = True
                     hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail="voice · interrupted")
                     yield _sse("interrupted", {"session_id": session_id, "runtime": "hermes"})
-                    yield _sse("done", {"ok": False, "interrupted": True, "runtime": "hermes"})
+                    yield _sse("done", {"ok": False, "interrupted": True, "runtime": "hermes", "persisted": False})
                     return
                 err = check_hermes_completion_error(chunk)
                 if err:
@@ -298,28 +537,36 @@ async def stream_voice_turn(
             full_text = "".join(collected).strip() or "I could not generate a reply."
             if payload.speak and not cancel_token.is_set():
                 yield _sse("status", {"phase": "synthesizing", "runtime": "hermes"})
-                tts = get_tts_provider(settings)
-                speech = await tts.synthesize(full_text, voice=payload.tts_voice, speed=payload.tts_speed)
-                if cancel_token.is_set():
-                    terminal = True
-                    hub.set_orb_state(AssistantOrbState.INTERRUPTED, detail="voice · interrupted")
-                    yield _sse("interrupted", {"session_id": session_id, "runtime": "hermes"})
-                    yield _sse("done", {"ok": False, "interrupted": True, "runtime": "hermes"})
-                    return
-                yield _sse("audio", speech.model_dump(mode="json"))
+            interrupted, audio_frame = await _synthesize_and_emit(
+                full_text, cancel_token, hub, "hermes"
+            )
+            if interrupted:
+                terminal = True
+                yield _sse("interrupted", {"session_id": session_id, "runtime": "hermes"})
+                yield _sse("done", {"ok": False, "interrupted": True, "runtime": "hermes", "persisted": False})
+                return
+            if audio_frame:
+                yield audio_frame
 
             terminal = True
             hub.set_orb_state(AssistantOrbState.IDLE)
             yield _sse(
                 "done",
-                {"ok": True, "runtime": "hermes", "model": resolved_model, "session_id": session_id, "text": full_text},
+                {
+                    "ok": True,
+                    "runtime": "hermes",
+                    "model": resolved_model,
+                    "session_id": session_id,
+                    "persisted": False,
+                    "text": full_text,
+                },
             )
         except Exception as exc:  # noqa: BLE001
             terminal = True
             hub.publish("voice.error", {"source": "browser_voice", "session_id": session_id, "error": str(exc)[:200]})
             hub.set_orb_state(AssistantOrbState.ERROR, detail=str(exc)[:160])
             yield _sse("error", {"detail": str(exc), "runtime": active_runtime})
-            yield _sse("done", {"ok": False, "runtime": active_runtime})
+            yield _sse("done", {"ok": False, "runtime": active_runtime, "persisted": persisted})
         finally:
             hub.clear_cancel_token(session_id)
             if not terminal and hub.orb_state in {

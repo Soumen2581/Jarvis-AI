@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { PanelRightClose, PanelRightOpen, Wifi, WifiOff } from "lucide-react";
-import { useJarvisStream } from "@/lib/use-jarvis-stream";
+import { Check, PanelRightClose, PanelRightOpen, ShieldAlert, Wifi, WifiOff, X } from "lucide-react";
+import { api, type AppNotification, type HermesApprovalItem } from "@/lib/api";
+import { useJarvisStream, usePageVisible } from "@/lib/use-jarvis-stream";
 import { JarvisOrb, ORB_STATE_META } from "@/components/jarvis-orb";
 import { Badge } from "@/components/ui/badge";
 
@@ -30,7 +31,74 @@ export function ContextPanelToggle({
 
 export function JarvisContextPanel({ open }: { open: boolean }) {
   const { connected, orbState, audioLevel, detail, recentEvents } = useJarvisStream();
+  const visible = usePageVisible();
   const [filter, setFilter] = useState<"all" | "agent">("all");
+  const [pendingApprovals, setPendingApprovals] = useState<HermesApprovalItem[]>([]);
+  const [alerts, setAlerts] = useState<AppNotification[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const refreshContextual = useCallback(async () => {
+    try {
+      const [apRes, notifRes] = await Promise.all([
+        api.jarvis.hermes.approvals("pending", 10).catch(() => null),
+        api.proactive.listNotifications(true).catch(() => null),
+      ]);
+      if (apRes) setPendingApprovals(apRes.approvals);
+      if (notifRes) setAlerts(notifRes.slice(0, 6));
+    } catch {
+      // keep existing state when offline
+    }
+  }, []);
+
+  const latestRelevantEventId = useMemo(() => {
+    const match = recentEvents.find(
+      (ev) =>
+        ev.event === "agent.approval_required" ||
+        ev.event.startsWith("proactive.") ||
+        ev.event === "agent.completed",
+    );
+    return match ? `${match.id}-${match.event}` : "";
+  }, [recentEvents]);
+
+  useEffect(() => {
+    if (!open || !visible) return;
+    void refreshContextual();
+  }, [open, visible, latestRelevantEventId, refreshContextual]);
+
+  useEffect(() => {
+    if (!open || !visible) return;
+    const id = setInterval(() => void refreshContextual(), 30_000);
+    return () => clearInterval(id);
+  }, [open, visible, refreshContextual]);
+
+  const handleApproval = async (item: HermesApprovalItem, choice: "once" | "deny") => {
+    setBusyId(item.id);
+    try {
+      await api.jarvis.hermes.approve(
+        item.run_id,
+        choice,
+        item.request_id ?? undefined,
+        item.tool_name ?? undefined,
+      );
+      setPendingApprovals((prev) => prev.filter((a) => a.id !== item.id));
+    } catch {
+      void refreshContextual();
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDismissAlert = async (id: string) => {
+    setBusyId(id);
+    try {
+      await api.proactive.dismissNotification(id);
+      setAlerts((prev) => prev.filter((n) => n.id !== id));
+    } catch {
+      void refreshContextual();
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const effectiveState = connected ? orbState : "offline";
   const meta = ORB_STATE_META[effectiveState] ?? ORB_STATE_META.idle;
@@ -140,6 +208,89 @@ export function JarvisContextPanel({ open }: { open: boolean }) {
           </div>
         </div>
       </div>
+
+      {pendingApprovals.length > 0 || alerts.length > 0 ? (
+        <div className="space-y-2.5 border-b border-[#8295A8]/12 px-4 py-3 text-xs">
+          {pendingApprovals.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.14em] text-amber-300">
+                  <ShieldAlert className="h-3 w-3" /> Approvals ({pendingApprovals.length})
+                </p>
+                <Link href="/agents" className="font-mono text-[10px] text-[#8295A8] hover:text-[#EAF6FF]">
+                  All
+                </Link>
+              </div>
+              {pendingApprovals.slice(0, 3).map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-amber-400/30 bg-amber-500/10 p-2"
+                >
+                  <p className="truncate font-mono text-[11px] text-amber-100">
+                    {item.tool_name ?? item.action ?? "Approval request"}
+                  </p>
+                  {item.command_preview ? (
+                    <p className="mt-0.5 truncate font-mono text-[10px] text-amber-200/80">
+                      {item.command_preview}
+                    </p>
+                  ) : null}
+                  <div className="mt-1.5 flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleApproval(item, "once")}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-emerald-500/20 px-1.5 py-1 font-mono text-[10px] text-emerald-200 transition hover:bg-emerald-500/30 disabled:opacity-50"
+                    >
+                      <Check className="h-2.5 w-2.5" /> Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleApproval(item, "deny")}
+                      className="inline-flex flex-1 items-center justify-center gap-1 rounded bg-rose-500/20 px-1.5 py-1 font-mono text-[10px] text-rose-200 transition hover:bg-rose-500/30 disabled:opacity-50"
+                    >
+                      <X className="h-2.5 w-2.5" /> Deny
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {alerts.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#53DFFF]">
+                  Alerts ({alerts.length})
+                </p>
+                <Link href="/proactive" className="font-mono text-[10px] text-[#8295A8] hover:text-[#EAF6FF]">
+                  Open
+                </Link>
+              </div>
+              {alerts.slice(0, 3).map((n) => (
+                <div
+                  key={n.id}
+                  className="flex items-start justify-between gap-2 rounded-lg border border-[#8295A8]/16 bg-[#0C1420]/75 px-2 py-1.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[11px] font-medium text-[#EAF6FF]">{n.title}</p>
+                    <p className="truncate text-[10px] text-[#8295A8]">{n.body}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === n.id}
+                    onClick={() => void handleDismissAlert(n.id)}
+                    aria-label="Dismiss alert"
+                    className="shrink-0 rounded p-0.5 text-[#8295A8] hover:bg-[#8295A8]/15 hover:text-[#EAF6FF]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col px-4 py-3.5">
         <div className="mb-2.5 flex items-center justify-between gap-2">

@@ -111,6 +111,76 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         return vectors
 
 
+class OllamaEmbeddingProvider(EmbeddingProvider):
+    """Local Ollama embedding provider backed by the shared loopback daemon (Milestone 5)."""
+
+    name = "ollama"
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        *,
+        transport: object | None = None,
+    ) -> None:
+        self._settings = settings or get_settings()
+        self._transport = transport
+
+    def is_configured(self) -> bool:
+        return bool(
+            self._settings.ollama_enabled
+            and (self._settings.ollama_host or "").strip()
+            and self.default_model
+        )
+
+    @property
+    def default_model(self) -> str:
+        return (self._settings.ollama_embedding_model or "nomic-embed-text").strip()
+
+    async def embed(self, texts: Sequence[str], *, model: str | None = None) -> list[list[float]]:
+        if not texts:
+            return []
+        if not self.is_configured():
+            raise RuntimeError("Ollama embeddings are not configured (OLLAMA_ENABLED=false).")
+        import httpx
+
+        selected = (model or self.default_model).strip()
+        base = self._settings.normalized_ollama_host.rstrip("/")
+        timeout = min(60.0, float(self._settings.ollama_timeout_seconds))
+        client_kwargs: dict = {"timeout": timeout}
+        if self._transport is not None:
+            client_kwargs["transport"] = self._transport
+
+        vectors: list[list[float]] = []
+        batch_size = 32
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            for i in range(0, len(texts), batch_size):
+                chunk = [t if (t and t.strip()) else " " for t in texts[i : i + batch_size]]
+                resp = await client.post(
+                    f"{base}/api/embed",
+                    json={"model": selected, "input": chunk},
+                )
+                if resp.status_code == 404:
+                    # Legacy Ollama < 0.3 fallback endpoint (one input at a time)
+                    for item in chunk:
+                        legacy = await client.post(
+                            f"{base}/api/embeddings",
+                            json={"model": selected, "prompt": item},
+                        )
+                        legacy.raise_for_status()
+                        vec = legacy.json().get("embedding")
+                        if not isinstance(vec, list):
+                            raise RuntimeError("Ollama /api/embeddings returned no vector.")
+                        vectors.append([float(x) for x in vec])
+                    continue
+                resp.raise_for_status()
+                data = resp.json()
+                batch_vecs = data.get("embeddings")
+                if not isinstance(batch_vecs, list) or len(batch_vecs) != len(chunk):
+                    raise RuntimeError("Ollama /api/embed returned unexpected embedding count.")
+                vectors.extend([[float(x) for x in v] for v in batch_vecs])
+        return vectors
+
+
 class DisabledEmbeddingProvider(EmbeddingProvider):
     name = "disabled"
 
@@ -130,9 +200,13 @@ def get_embedding_provider(settings: Settings | None = None) -> EmbeddingProvide
         return DisabledEmbeddingProvider()
     if choice in {"openai"}:
         return OpenAIEmbeddingProvider(settings)
-    # auto
+    if choice in {"ollama"}:
+        return OllamaEmbeddingProvider(settings)
+    # auto: prefer OpenAI when explicitly configured, else shared local Ollama when enabled
     if settings.openai_configured:
         return OpenAIEmbeddingProvider(settings)
+    if settings.ollama_enabled:
+        return OllamaEmbeddingProvider(settings)
     return DisabledEmbeddingProvider()
 
 

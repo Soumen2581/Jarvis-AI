@@ -677,6 +677,22 @@ export const api = {
       const q = projectId ? `?project_id=${projectId}` : "";
       return request<MemoryConflict[]>(`/api/v1/memory/conflicts${q}`);
     },
+    exportAll: (projectId?: string, includeGlobal = true) => {
+      const params = new URLSearchParams();
+      if (projectId) params.set("project_id", projectId);
+      params.set("include_global", String(includeGlobal));
+      return request<{ exported_at: string; count: number; entries: Array<Record<string, unknown>> }>(
+        `/api/v1/memory/export?${params.toString()}`,
+      );
+    },
+    prune: (deleteArchived = false, olderThanDays?: number) => {
+      const params = new URLSearchParams({ delete_archived: String(deleteArchived) });
+      if (olderThanDays) params.set("older_than_days", String(olderThanDays));
+      return request<{ archived: number; deleted: number }>(
+        `/api/v1/memory/prune?${params.toString()}`,
+        { method: "POST" },
+      );
+    },
   },
   aiStatus: () => request<AIStatus>("/api/v1/ai/status"),
   aiRouting: () => request<AIRoutingInfo>("/api/v1/ai/routing"),
@@ -1051,6 +1067,11 @@ export const api = {
   },
   jarvis: {
     health: () => request<JarvisRuntimeHealth>("/api/v1/jarvis/health"),
+    telemetryHistory: (window: "1h" | "6h" | "24h" | "7d" = "1h") =>
+      request<JarvisTelemetryHistory>(`/api/v1/jarvis/telemetry/history?window=${window}`),
+    gitStatus: () => request<JarvisGitStatusResponse>("/api/v1/jarvis/git/status"),
+    recentTests: (limit = 40) =>
+      request<JarvisRecentTestsResponse>(`/api/v1/jarvis/tests/recent?limit=${limit}`),
     flags: () => request<JarvisFeatureFlags>("/api/v1/jarvis/flags"),
     models: (refresh = false) =>
       request<JarvisModelCatalog>(`/api/v1/jarvis/models${refresh ? "?refresh=true" : ""}`),
@@ -1152,8 +1173,37 @@ export const api = {
           `/api/v1/jarvis/hermes/runs/${encodeURIComponent(runId)}/stop`,
           { method: "POST" },
         ),
+      approvals: (status?: string, limit = 50) => {
+        const params = new URLSearchParams();
+        if (status) params.set("status", status);
+        params.set("limit", String(limit));
+        return request<HermesApprovalsResponse>(`/api/v1/jarvis/hermes/approvals?${params.toString()}`);
+      },
+      audit: (limit = 50) =>
+        request<Record<string, unknown>>(`/api/v1/jarvis/hermes/audit?limit=${limit}`),
     },
   },
+};
+
+export type HermesApprovalItem = {
+  id: string;
+  request_id: string | null;
+  run_id: string;
+  tool_name: string | null;
+  action: string | null;
+  scope: string | null;
+  command_preview: string | null;
+  status: string;
+  expires_at: string | null;
+  created_at?: string | null;
+  decided_at?: string | null;
+  reason?: string | null;
+};
+
+export type HermesApprovalsResponse = {
+  count: number;
+  source: string;
+  approvals: HermesApprovalItem[];
 };
 
 export type AssistantOrbState =
@@ -1202,6 +1252,29 @@ export type JarvisSystemTelemetry = {
   disk_total_bytes: number | null;
   disk_free_bytes: number | null;
   disk_percent: number | null;
+  external_storage_path?: string | null;
+  external_storage_mounted?: boolean | null;
+  external_storage_total_bytes?: number | null;
+  external_storage_free_bytes?: number | null;
+  external_storage_percent?: number | null;
+  docker_available?: boolean | null;
+  docker_containers?: Array<{
+    name: string;
+    state: string;
+    status: string;
+    image: string;
+    restart_count: number;
+  }>;
+  api_metrics?: {
+    window_seconds?: number;
+    request_count?: number;
+    requests_per_min?: number;
+    p50_ms?: number | null;
+    p95_ms?: number | null;
+    error_4xx?: number;
+    error_5xx?: number;
+    error_rate_percent?: number;
+  };
   gpu_note: string | null;
   source: string;
 };
@@ -1215,6 +1288,82 @@ export type JarvisRuntimeHealth = {
   services: JarvisServiceStatus[];
   telemetry: JarvisSystemTelemetry;
   flags: JarvisFeatureFlags;
+  monitor?: {
+    running?: boolean;
+    interval_seconds?: number;
+    retention_days?: number;
+    tick_count?: number;
+    last_tick_at?: string | null;
+    last_error?: string | null;
+  };
+};
+
+export type JarvisTelemetryHistory = {
+  window: string;
+  count: number;
+  since: string;
+  samples: Array<{
+    id: string;
+    recorded_at: string;
+    overall_status: string;
+    cpu_percent: number | null;
+    memory_percent: number | null;
+    disk_percent: number | null;
+    external_disk_percent: number | null;
+    api_p50_ms: number | null;
+    api_p95_ms: number | null;
+    api_rpm: number | null;
+    api_error_rate: number | null;
+    docker_running: number | null;
+    docker_total: number | null;
+    services_status: Record<string, string>;
+  }>;
+};
+
+export type JarvisGitStatusResponse = {
+  count: number;
+  repositories: Array<{
+    project_id: string;
+    name: string;
+    status: string;
+    git_url: string | null;
+    default_branch: string;
+    local_path: string | null;
+    repo: {
+      available: boolean;
+      path?: string;
+      reason?: string;
+      branch?: string;
+      dirty?: boolean;
+      changed_count?: number;
+      changed_sample?: string[];
+      recent_commits?: string[];
+    };
+  }>;
+};
+
+export type JarvisRecentTestsResponse = {
+  commands: Array<{
+    id: string;
+    project_id: string | null;
+    execution_session_id: string | null;
+    argv: string[];
+    cwd: string;
+    status: string;
+    exit_code: number | null;
+    started_at: string | null;
+    finished_at: string | null;
+    stderr_preview: string;
+    stdout_preview: string;
+  }>;
+  executions: Array<{
+    id: string;
+    project_id: string | null;
+    status: string;
+    mode: string;
+    request_text: string;
+    updated_at: string | null;
+  }>;
 };
 
 export type HermesStatus = {

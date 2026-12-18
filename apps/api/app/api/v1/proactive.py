@@ -73,13 +73,17 @@ async def proactive_status(
     principal: AuthPrincipal = Depends(get_current_principal),
 ) -> dict:
     from app.core.config import get_settings
+    from app.services.proactive.background import get_monitor_loop
 
     settings = get_settings()
     engine = get_proactive_engine(db)
     workflows = await engine.list_workflows()
     alerts = await engine.evaluate()
+    monitor = get_monitor_loop().status()
     return {
         "enabled": settings.proactive_enabled,
+        "monitor_running": monitor["running"],
+        "monitor": monitor,
         "default_autonomy_level": ProactiveAutonomyLevel.LEVEL_1_RECOMMEND.value,
         "level4_implemented": False,
         "workflows": len(workflows),

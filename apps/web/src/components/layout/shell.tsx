@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { Mic, MicOff } from "lucide-react";
 import { AmbientAurora } from "@/components/ambient-aurora";
 import { JarvisLogo } from "@/components/jarvis-logo";
 import { ContextPanelToggle, JarvisContextPanel } from "@/components/layout/context-panel";
 import { JarvisDock } from "@/components/layout/jarvis-dock";
 import { Sidebar } from "@/components/layout/sidebar";
+import { useWakeWord } from "@/lib/use-wake-word";
 
 export function Shell({
   title,
@@ -22,6 +24,7 @@ export function Shell({
   defaultContextOpen?: boolean;
 }) {
   const [contextOpen, setContextOpen] = useState(defaultContextOpen);
+  const wake = useWakeWord();
 
   return (
     <div className="devos-canvas relative flex min-h-screen text-[#EAF6FF]">
@@ -44,6 +47,25 @@ export function Shell({
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2 pt-0.5">
+              {wake.enabled ? (
+                <button
+                  type="button"
+                  onClick={() => void wake.toggle()}
+                  title='Stop local "Hey Jarvis" wake-word listener'
+                  aria-label="Stop wake-word listener"
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-mono text-[11px] transition ${
+                    wake.awaitingCommand
+                      ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                      : "border-[#53DFFF]/35 bg-[#53DFFF]/12 text-[#D8F6FF] hover:bg-[#53DFFF]/20"
+                  }`}
+                >
+                  <Mic className="h-3.5 w-3.5 animate-pulse" />
+                  <span className="hidden sm:inline">
+                    {wake.awaitingCommand ? "Listening…" : "Hey Jarvis"}
+                  </span>
+                  <MicOff className="h-3 w-3 opacity-75" />
+                </button>
+              ) : null}
               {actions}
               <ContextPanelToggle open={contextOpen} onToggle={() => setContextOpen((v) => !v)} />
             </div>

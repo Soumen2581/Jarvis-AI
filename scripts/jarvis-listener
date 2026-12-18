@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Optional, strictly opt-in system-wide local wake-word listener for J.A.R.V.I.S.
+
+Captures short microphone utterances locally via `sounddevice`, transcribes them
+with local `whisper-cli` (no cloud calls, silence discarded in-memory), and when
+the wake phrase ("Hey Jarvis" / "Jarvis") is detected, posts a normalized event
+to DevOS `POST /api/v1/voice/events`.
+
+DISABLED BY DEFAULT. To run:
+  1. Enable the voice daemon bridge in `.env`:
+       VOICE_DAEMON_ENABLED=true
+  2. Install optional local dependencies:
+       brew install whisper-cpp portaudio
+       pip install sounddevice numpy
+     Download a whisper.cpp GGML model onto your external SSD, e.g.:
+       /Volumes/Brainwavez/WhisperModels/ggml-base.en.bin
+  3. Grant macOS Microphone permission to your terminal app:
+       System Settings -> Privacy & Security -> Microphone -> enable Terminal / iTerm / Cursor
+  4. Run explicitly:
+       ./scripts/jarvis-listener --enable
+     Press Ctrl+C to stop and immediately release the microphone.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+import wave
+from pathlib import Path
+
+WAKE_RE = re.compile(
+    r"\b(?:hey[\s,]+|ok(?:ay)?[\s,]+|yo[\s,]+)?(?:jarvis|j\.a\.r\.v\.i\.s\.?)\b",
+    re.IGNORECASE,
+)
+NON_SPEECH_RE = re.compile(
+    r"^(?:\[[^\]]+\]|\([^)]+\)|blank_audio|silence|music|applause|inaudible|you\.?|thank you\.?)$",
+    re.IGNORECASE,
+)
+
+
+def load_dotenv(repo_root: Path) -> None:
+    env_path = repo_root / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        os.environ.setdefault(key, val)
+
+
+def post_event(api_url: str, token: str | None, payload: dict) -> dict | None:
+    url = f"{api_url.rstrip('/')}/api/v1/voice/events"
+    data = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")[:240]
+        print(f"[jarvis-listener] API HTTP {exc.code}: {body}", file=sys.stderr)
+    except Exception as exc:
+        print(f"[jarvis-listener] API error: {exc}", file=sys.stderr)
+    return None
+
+
+def transcribe_wav(whisper_cli: str, model_path: str, wav_path: Path) -> str:
+    proc = subprocess.run(
+        [
+            whisper_cli,
+            "-m",
+            model_path,
+            "-f",
+            str(wav_path),
+            "--no-timestamps",
+            "-nt",
+            "-l",
+            "en",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return ""
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    return " ".join(lines).strip()
+
+
+def extract_wake(text: str) -> tuple[bool, str]:
+    cleaned = text.strip()
+    if not cleaned or NON_SPEECH_RE.match(cleaned):
+        return False, ""
+    match = WAKE_RE.search(cleaned)
+    if not match:
+        return False, ""
+    cmd = cleaned[match.end() :].lstrip(" ,.:;!?-").strip()
+    return True, cmd
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Strictly opt-in local system-wide wake-word listener for J.A.R.V.I.S.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    parser.add_argument(
+        "--enable",
+        action="store_true",
+        help="Required explicit opt-in flag to open the microphone.",
+    )
+    parser.add_argument(
+        "--api-url",
+        default=None,
+        help="DevOS API base URL (default: DEVOS_API_URL or http://127.0.0.1:8100).",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Path to whisper.cpp GGML model (default: WHISPER_MODEL env var).",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.018,
+        help="RMS speech threshold in [0, 1] (default: 0.018).",
+    )
+    parser.add_argument(
+        "--device",
+        default=None,
+        help="Optional sounddevice input device index or name.",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    load_dotenv(repo_root)
+    args = parse_args()
+
+    if not args.enable:
+        print(
+            "Refusing to open microphone without explicit --enable flag.\n"
+            "Run with --help for setup and macOS microphone permission instructions.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if os.environ.get("VOICE_DAEMON_ENABLED", "false").lower() != "true":
+        print(
+            "VOICE_DAEMON_ENABLED is false. Set VOICE_DAEMON_ENABLED=true in .env "
+            "so DevOS accepts POST /api/v1/voice/events.",
+            file=sys.stderr,
+        )
+        return 1
+
+    whisper_cli = os.environ.get("WHISPER_CLI") or shutil.which("whisper-cli")
+    if not whisper_cli or not Path(whisper_cli).exists():
+        print("whisper-cli not found. Install with: brew install whisper-cpp", file=sys.stderr)
+        return 1
+
+    model_path = args.model or os.environ.get(
+        "WHISPER_MODEL", "/Volumes/Brainwavez/WhisperModels/ggml-base.en.bin"
+    )
+    if not Path(model_path).is_file():
+        print(
+            f"Whisper model not found at: {model_path}\n"
+            "Set WHISPER_MODEL or pass --model /path/to/ggml-base.en.bin",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        import numpy as np  # type: ignore
+        import sounddevice as sd  # type: ignore
+    except ImportError as exc:
+        print(
+            f"Missing Python dependency ({exc.name}). Install with:\n"
+            "  brew install portaudio && pip install sounddevice numpy",
+            file=sys.stderr,
+        )
+        return 1
+
+    api_url = args.api_url or os.environ.get("DEVOS_API_URL", "http://127.0.0.1:8100")
+    token = os.environ.get("DEVOS_AUTH_TOKEN") or None
+    session_id = f"host-listener-{uuid.uuid4().hex[:10]}"
+    sample_rate = 16000
+    block_size = 1600  # 100 ms chunks
+
+    running = True
+
+    def _stop(_sig, _frame):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+
+    print(
+        f'[jarvis-listener] Listening locally (session={session_id}, api={api_url}). '
+        'Say "Hey Jarvis, <command>". Press Ctrl+C to stop.'
+    )
+
+    frames: list = []
+    speech_blocks = 0
+    silence_blocks = 0
+    awaiting_command = False
+    awaiting_deadline = 0.0
+
+    with tempfile.TemporaryDirectory(prefix="jarvis-listener-") as tmpdir:
+        wav_path = Path(tmpdir) / "utterance.wav"
+        try:
+            stream = sd.InputStream(
+                samplerate=sample_rate,
+                channels=1,
+                dtype="float32",
+                blocksize=block_size,
+                device=int(args.device) if args.device and args.device.isdigit() else args.device,
+            )
+        except Exception as exc:
+            print(
+                f"Could not open microphone: {exc}\n"
+                "Check macOS System Settings -> Privacy & Security -> Microphone.",
+                file=sys.stderr,
+            )
+            return 1
+
+        with stream:
+            while running:
+                chunk, _overflow = stream.read(block_size)
+                rms = float(np.sqrt(np.mean(np.square(chunk))))
+                now = time.monotonic()
+
+                if awaiting_command and not frames and now > awaiting_deadline:
+                    awaiting_command = False
+                    print("[jarvis-listener] Command window timed out; returning to standby.")
+
+                if rms >= args.threshold:
+                    frames.append(chunk.copy())
+                    speech_blocks += 1
+                    silence_blocks = 0
+                elif frames:
+                    frames.append(chunk.copy())
+                    silence_blocks += 1
+                    silence_limit = 14 if awaiting_command else 9  # 1.4s / 0.9s
+                    max_blocks = 120 if awaiting_command else 80   # 12s / 8s
+                    if silence_blocks >= silence_limit or len(frames) >= max_blocks:
+                        captured = frames
+                        had_speech = speech_blocks >= 3  # >= 300 ms
+                        frames = []
+                        speech_blocks = 0
+                        silence_blocks = 0
+                        if not had_speech:
+                            continue
+
+                        pcm = np.clip(np.concatenate(captured, axis=0), -1.0, 1.0)
+                        pcm16 = (pcm * 32767.0).astype(np.int16)
+                        with wave.open(str(wav_path), "wb") as wf:
+                            wf.setnchannels(1)
+                            wf.setsampwidth(2)
+                            wf.setframerate(sample_rate)
+                            wf.writeframes(pcm16.tobytes())
+
+                        text = transcribe_wav(whisper_cli, model_path, wav_path)
+                        wav_path.unlink(missing_ok=True)
+                        if not text or NON_SPEECH_RE.match(text):
+                            continue
+
+                        if awaiting_command:
+                            awaiting_command = False
+                            print(f'[jarvis-listener] Command: "{text}"')
+                            post_event(
+                                api_url,
+                                token,
+                                {
+                                    "event": "voice.transcription_completed",
+                                    "session_id": session_id,
+                                    "transcript": text,
+                                    "dispatch": True,
+                                    "metadata": {"source": "scripts/jarvis-listener"},
+                                },
+                            )
+                            continue
+
+                        matched, cmd = extract_wake(text)
+                        if not matched:
+                            continue
+
+                        post_event(
+                            api_url,
+                            token,
+                            {
+                                "event": "voice.wake_detected",
+                                "session_id": session_id,
+                                "wake_word": "hey jarvis",
+                                "dispatch": False,
+                                "metadata": {"source": "scripts/jarvis-listener"},
+                            },
+                        )
+                        if cmd and not NON_SPEECH_RE.match(cmd):
+                            print(f'[jarvis-listener] Wake matched -> "{cmd}"')
+                            post_event(
+                                api_url,
+                                token,
+                                {
+                                    "event": "voice.transcription_completed",
+                                    "session_id": session_id,
+                                    "transcript": cmd,
+                                    "wake_word": "hey jarvis",
+                                    "dispatch": True,
+                                    "metadata": {"source": "scripts/jarvis-listener"},
+                                },
+                            )
+                        else:
+                            awaiting_command = True
+                            awaiting_deadline = time.monotonic() + 9.0
+                            print("[jarvis-listener] Wake matched. Speak your command...")
+
+    print("\n[jarvis-listener] Stopped; microphone released.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

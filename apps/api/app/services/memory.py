@@ -325,6 +325,7 @@ async def search_memory(
     statuses: list[MemoryStatus] | None = None,
     limit: int = 20,
     hybrid: bool = True,
+    mode: str = "hybrid",
 ) -> list[tuple[MemoryEntry, float, dict]]:
     """Hybrid semantic + keyword retrieval with confidence / verification boosts.
 
@@ -367,13 +368,20 @@ async def search_memory(
         entries = [e for e in entries if e.category in allowed]
 
     settings = get_settings()
-    sem_w = float(settings.embedding_hybrid_semantic_weight)
-    key_w = float(settings.embedding_hybrid_keyword_weight)
-    total_w = sem_w + key_w
-    if total_w <= 0:
-        sem_w, key_w = 0.55, 0.45
-        total_w = 1.0
-    sem_w, key_w = sem_w / total_w, key_w / total_w
+    norm_mode = (mode or ("hybrid" if hybrid else "keyword")).strip().lower()
+    use_embeddings = hybrid and norm_mode in {"hybrid", "semantic"}
+    if norm_mode == "semantic":
+        sem_w, key_w = 1.0, 0.0
+    elif norm_mode == "keyword":
+        sem_w, key_w = 0.0, 1.0
+    else:
+        sem_w = float(settings.embedding_hybrid_semantic_weight)
+        key_w = float(settings.embedding_hybrid_keyword_weight)
+        total_w = sem_w + key_w
+        if total_w <= 0:
+            sem_w, key_w = 0.55, 0.45
+            total_w = 1.0
+        sem_w, key_w = sem_w / total_w, key_w / total_w
 
     keyword_scores: dict = {}
     for entry in entries:
@@ -386,7 +394,7 @@ async def search_memory(
     provider_name = None
     keyword_fallback = False
 
-    if hybrid and query.strip():
+    if use_embeddings and query.strip():
         provider = get_embedding_provider()
         provider_name = provider.name
         if provider.is_configured():
@@ -414,7 +422,7 @@ async def search_memory(
                             # Cosine in [-1,1] → [0,1]
                             sim = cosine_similarity(q_vec, emb.vector)
                             semantic_scores[entry.id] = (sim + 1.0) / 2.0
-                    retrieval_mode = "hybrid"
+                    retrieval_mode = "semantic" if key_w <= 0.0 else "hybrid"
                 else:
                     keyword_fallback = True
                     retrieval_mode = "keyword_fallback"
@@ -429,7 +437,7 @@ async def search_memory(
     for entry in entries:
         kw = float(keyword_scores.get(entry.id, 0.0))
         sem = float(semantic_scores.get(entry.id, 0.0))
-        if retrieval_mode == "hybrid":
+        if retrieval_mode in {"hybrid", "semantic"}:
             final = round(sem * sem_w + kw * key_w, 4)
         else:
             final = round(kw, 4)
@@ -682,3 +690,46 @@ async def propose_from_execution(
         )
         created.append(entry)
     return created
+
+
+async def archive_expired_memories(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Archive non-archived memory entries whose expires_at TTL has elapsed (Milestone 5)."""
+    from sqlalchemy import update
+
+    cutoff = now or datetime.now(UTC)
+    stmt = (
+        update(MemoryEntry)
+        .where(
+            MemoryEntry.expires_at.is_not(None),
+            MemoryEntry.expires_at <= cutoff,
+            MemoryEntry.status.not_in([MemoryStatus.ARCHIVED.value, MemoryStatus.REJECTED.value]),
+        )
+        .values(status=MemoryStatus.ARCHIVED.value, updated_at=cutoff)
+    )
+    res = await db.execute(stmt)
+    return int(res.rowcount or 0)
+
+
+async def prune_archived_memories(
+    db: AsyncSession,
+    *,
+    older_than_days: int = 90,
+    now: datetime | None = None,
+) -> int:
+    """Permanently delete archived memory entries older than `older_than_days` (Milestone 5)."""
+    from datetime import timedelta
+
+    from sqlalchemy import delete
+
+    days = max(1, int(older_than_days))
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
+    stmt = delete(MemoryEntry).where(
+        MemoryEntry.status == MemoryStatus.ARCHIVED.value,
+        MemoryEntry.updated_at <= cutoff,
+    )
+    res = await db.execute(stmt)
+    return int(res.rowcount or 0)

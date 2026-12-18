@@ -28,6 +28,8 @@ from app.models.proactive import (
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.budget import AiBudgetLimit, AiBudgetReservation
 from app.models.embedding import MemoryEmbedding
+from app.models.governance import HermesApprovalRecord, HermesAuditLog
+from app.models.telemetry import TelemetrySample
 from app.models.voice import VoiceSession, VoiceTurn
 from app.models.worker_job import WorkerJob
 from app.models.worktree import ExecutionWorktree
@@ -46,6 +48,8 @@ __all__ = [
     "ExecutionSession",
     "ExecutionWorktree",
     "FileLease",
+    "HermesApprovalRecord",
+    "HermesAuditLog",
     "IndexedChunk",
     "IntegrationAudit",
     "IntegrationCredential",
@@ -64,6 +68,7 @@ __all__ = [
     "SystemEvent",
     "Task",
     "TaskDependency",
+    "TelemetrySample",
     "UsageEvent",
     "User",
     "VoiceSession",

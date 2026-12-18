@@ -4,16 +4,23 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
+  Bell,
+  Check,
   Mic,
   RefreshCw,
+  ShieldAlert,
   Square,
   Wifi,
   WifiOff,
+  X,
 } from "lucide-react";
 import {
   api,
+  type AppNotification,
+  type HermesApprovalItem,
   type JarvisRuntimeHealth,
   type JarvisServiceStatus,
   type OverviewStats,
@@ -120,8 +127,20 @@ export function CommandOverview({
   const [refreshing, setRefreshing] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [interrupting, setInterrupting] = useState(false);
+  const [pendingApprovals, setPendingApprovals] = useState<HermesApprovalItem[]>([]);
+  const [unreadAlerts, setUnreadAlerts] = useState<AppNotification[]>([]);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   const { connected, orbState, setOrbState, audioLevel, detail, recentEvents } = useJarvisStream();
+
+  const refreshContextual = useCallback(async () => {
+    const [ap, notifs] = await Promise.all([
+      api.jarvis.hermes.approvals("pending", 5).catch(() => null),
+      api.proactive.listNotifications(true).catch(() => null),
+    ]);
+    if (ap) setPendingApprovals(ap.approvals);
+    if (notifs) setUnreadAlerts(notifs.slice(0, 5));
+  }, []);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
@@ -134,13 +153,19 @@ export function CommandOverview({
       if (o) setOverview(o);
       setOrbState(h.orb_state);
       setError(null);
+      void refreshContextual();
     } catch (err) {
       setError(err instanceof Error ? err.message : "DevOS API unreachable");
       setOrbState("offline");
     } finally {
       setRefreshing(false);
     }
-  }, [setOrbState]);
+  }, [refreshContextual, setOrbState]);
+
+  useEffect(() => {
+    if (!visible) return;
+    void refreshContextual();
+  }, [visible, refreshContextual]);
 
   // Pause background polling when tab is hidden to conserve M4 battery/memory.
   useEffect(() => {
@@ -312,6 +337,48 @@ export function CommandOverview({
     </div>
   );
 
+  const handleApproval = async (item: HermesApprovalItem, choice: "once" | "deny") => {
+    setActionBusyId(item.id);
+    try {
+      await api.jarvis.hermes.approve(
+        item.run_id,
+        choice,
+        item.request_id ?? undefined,
+        item.tool_name ?? undefined,
+      );
+      setPendingApprovals((prev) => prev.filter((a) => a.id !== item.id));
+    } catch {
+      void refreshContextual();
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleDismissAlert = async (id: string) => {
+    setActionBusyId(id);
+    try {
+      await api.proactive.dismissNotification(id);
+      setUnreadAlerts((prev) => prev.filter((n) => n.id !== id));
+    } catch {
+      void refreshContextual();
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const latestAgentEv = recentEvents.find((ev) => ev.event.startsWith("agent."));
+  const activeRunEvent =
+    latestAgentEv &&
+    (latestAgentEv.event === "agent.started" ||
+      latestAgentEv.event === "agent.reasoning" ||
+      latestAgentEv.event === "agent.tool_started" ||
+      latestAgentEv.event === "agent.thinking")
+      ? latestAgentEv
+      : null;
+
+  const showContextualStrip =
+    pendingApprovals.length > 0 || activeRunEvent !== null || unreadAlerts.length > 0;
+
   return (
     <div className="space-y-6">
       {/* Central Assistant Hero */}
@@ -427,6 +494,102 @@ export function CommandOverview({
           </div>
         </div>
       </SpotlightCard>
+
+      {/* Contextual Attention Strip (only rendered when approvals, runs, or alerts exist) */}
+      {showContextualStrip ? (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {pendingApprovals.length > 0 ? (
+            <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-amber-300">
+                  <ShieldAlert className="h-3.5 w-3.5" /> {pendingApprovals.length} Pending Approval
+                  {pendingApprovals.length === 1 ? "" : "s"}
+                </span>
+                <Link href="/agents" className="font-mono text-[10px] text-amber-200 hover:underline">
+                  Review all
+                </Link>
+              </div>
+              <p className="mt-1.5 truncate font-mono text-xs text-amber-100">
+                {pendingApprovals[0].tool_name ?? pendingApprovals[0].action ?? "Approval required"}
+              </p>
+              {pendingApprovals[0].command_preview ? (
+                <p className="mt-0.5 truncate font-mono text-[11px] text-amber-200/80">
+                  {pendingApprovals[0].command_preview}
+                </p>
+              ) : null}
+              <div className="mt-2.5 flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={actionBusyId === pendingApprovals[0].id}
+                  onClick={() => void handleApproval(pendingApprovals[0], "once")}
+                >
+                  <Check className="h-3 w-3" /> Approve once
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger"
+                  disabled={actionBusyId === pendingApprovals[0].id}
+                  onClick={() => void handleApproval(pendingApprovals[0], "deny")}
+                >
+                  <X className="h-3 w-3" /> Deny
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {activeRunEvent ? (
+            <div className="rounded-xl border border-[#53DFFF]/30 bg-[#53DFFF]/10 p-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-[#53DFFF]">
+                  <Activity className="h-3.5 w-3.5" /> Active Run
+                </span>
+                <Link href="/agents" className="font-mono text-[10px] text-[#D8F6FF] hover:underline">
+                  Inspect
+                </Link>
+              </div>
+              <p className="mt-1.5 truncate font-mono text-xs text-[#EAF6FF]">
+                {activeRunEvent.event}
+              </p>
+              <p className="mt-0.5 truncate text-[11px] text-[#8295A8]">
+                {summarizeEvent(activeRunEvent) ?? "Executing via Hermes runtime"}
+              </p>
+            </div>
+          ) : null}
+
+          {unreadAlerts.length > 0 ? (
+            <div className="rounded-xl border border-violet-400/30 bg-violet-500/10 p-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.14em] text-violet-300">
+                  <Bell className="h-3.5 w-3.5" /> {unreadAlerts.length} Proactive Alert
+                  {unreadAlerts.length === 1 ? "" : "s"}
+                </span>
+                <Link href="/proactive" className="font-mono text-[10px] text-violet-200 hover:underline">
+                  Open
+                </Link>
+              </div>
+              <p className="mt-1.5 truncate text-xs font-medium text-slate-100">
+                {unreadAlerts[0].title}
+              </p>
+              <p className="mt-0.5 truncate text-[11px] text-slate-300/80">
+                {unreadAlerts[0].body}
+              </p>
+              <div className="mt-2.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={actionBusyId === unreadAlerts[0].id}
+                  onClick={() => void handleDismissAlert(unreadAlerts[0].id)}
+                >
+                  <X className="h-3 w-3" /> Dismiss
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Real System Telemetry */}
       {reduced ? (

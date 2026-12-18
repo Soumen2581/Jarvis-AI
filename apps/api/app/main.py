@@ -15,7 +15,9 @@ from app.db.redis import close_redis
 from app.integrations.hermes import close_shared_hermes_clients
 from app.integrations.openjarvis import close_shared_http_clients
 from app.services.agent_runtime import resolve_active_runtime_name
+from app.services.api_metrics import record_api_request
 from app.services.openjarvis_ws_relay import OpenJarvisWSRelay
+from app.services.proactive.background import get_monitor_loop
 from app.services.system_health import prime_telemetry
 
 settings = get_settings()
@@ -39,8 +41,18 @@ async def lifespan(_app: FastAPI):
             api_key=cfg.openjarvis_api_key or "",
         )
         ws_relay.start()
+    monitor_loop = get_monitor_loop()
+    if (
+        cfg.proactive_enabled
+        and cfg.proactive_monitor_enabled
+        and cfg.env.strip().lower() != "test"
+    ):
+        monitor_loop.interval_seconds = max(10, int(cfg.proactive_tick_seconds))
+        monitor_loop.retention_days = max(1, int(cfg.telemetry_retention_days))
+        monitor_loop.start()
     logger.info("devos_api_starting", version=__version__, env=cfg.env)
     yield
+    await monitor_loop.stop()
     if ws_relay is not None:
         await ws_relay.stop()
     await close_shared_hermes_clients()
@@ -63,6 +75,23 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _record_http_metrics(request: Request, call_next):
+    import time as _time
+
+    path = request.url.path
+    if path.endswith("/stream") or path.endswith("/events"):
+        return await call_next(request)
+    started = _time.perf_counter()
+    try:
+        response = await call_next(request)
+        record_api_request((_time.perf_counter() - started) * 1000.0, response.status_code)
+        return response
+    except Exception:
+        record_api_request((_time.perf_counter() - started) * 1000.0, 500)
+        raise
 
 app.include_router(api_router)
 

@@ -138,7 +138,7 @@ SPECIALIST_PROFILES: tuple[HermesSpecialistProfile, ...] = (
         description="Structured metrics inspection, telemetry analysis, comparisons, and reproducible summaries.",
         skill="research",
         mode="read-only",
-        recommended_tools=["devos_telemetry", "devos_health", "devos_models", "read_file", "execute_code"],
+        recommended_tools=["devos_telemetry", "devos_telemetry_history", "devos_health", "devos_models", "read_file", "execute_code"],
         blocked_actions=[
             "mutating production databases or configuration files",
             "fabricating missing metrics when data stores are offline",
@@ -148,6 +148,45 @@ SPECIALIST_PROFILES: tuple[HermesSpecialistProfile, ...] = (
             "Inspect actual files, logs, or live DevOS telemetry/model endpoints before computing summaries. "
             "Use `execute_code` only for read-only calculations on provided data, and state exact caveats "
             "when any metric or database is unavailable."
+        ),
+    ),
+    HermesSpecialistProfile(
+        id="devops",
+        name="Infrastructure & DevOps Specialist",
+        description="Containers, service topology, deployment safety, CI/CD checks, and rollback planning.",
+        skill="system-admin",
+        mode="approval-gated",
+        recommended_tools=["devos_health", "devos_docker_status", "devos_logs_tail", "devos_telemetry_history", "terminal"],
+        blocked_actions=[
+            "running destructive Docker prune/volume removals or down -v",
+            "modifying production deployment configuration without explicit approval",
+            "restarting or stopping services without approval",
+            "exposing services beyond loopback (127.0.0.1) without approval",
+        ],
+        delegation_guidance=(
+            "Act as the Infrastructure & DevOps Specialist. Load `system-admin` via `skill_view` if helpful. "
+            "Inspect live Docker status, service probes, telemetry trends, and redacted logs first. "
+            "Prepare minimal, reversible remediation steps with rollback guidance, and never mutate "
+            "containers, volumes, or service configuration without explicit DevOS approval."
+        ),
+    ),
+    HermesSpecialistProfile(
+        id="project-manager",
+        name="Project Management Specialist",
+        description="Project continuity, milestone tracking, blocker triage, and prioritized execution plans.",
+        skill="devos-management",
+        mode="advisory",
+        recommended_tools=["devos_project_status", "devos_memory_search", "devos_memory_propose", "todo_list"],
+        blocked_actions=[
+            "modifying source code or running shell commands",
+            "closing or deleting tracked tasks/projects without explicit confirmation",
+            "auto-approving DevOS memory writes or execution plans",
+        ],
+        delegation_guidance=(
+            "Act as the Project Management Specialist. Load `devos-management` via `skill_view` if helpful. "
+            "Inspect actual repository status, open/blocked tasks, pending approvals, and approved memory "
+            "before reporting progress. Surface concrete blockers first and propose clear, measurable "
+            "milestones without fabricating completed work."
         ),
     ),
 )

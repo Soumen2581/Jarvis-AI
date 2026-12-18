@@ -23,6 +23,9 @@ os.environ["HERMES_ENABLED"] = "false"
 os.environ["HERMES_API_KEY"] = ""
 os.environ["OPENJARVIS_ENABLED"] = "false"
 os.environ["OPENJARVIS_API_KEY"] = ""
+os.environ["OLLAMA_ENABLED"] = "false"
+os.environ["OLLAMA_DEFAULT_MODEL"] = ""
+os.environ["PROACTIVE_MONITOR_ENABLED"] = "false"
 os.environ["VOICE_DAEMON_ENABLED"] = "false"
 os.environ["WAKE_WORD_ENABLED"] = "false"
 os.environ["DESKTOP_ACTIONS_ENABLED"] = "false"
@@ -43,9 +46,15 @@ from app.main import app
 
 @pytest_asyncio.fixture(autouse=True)
 async def _reset_redis_client():
+    from app.ai.registry import reset_model_registry
+    from app.db.session import engine as global_engine
+
+    reset_model_registry()
     await close_redis()
     yield
     await close_redis()
+    await global_engine.dispose()
+    reset_model_registry()
 
 
 

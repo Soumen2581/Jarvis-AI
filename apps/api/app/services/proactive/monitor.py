@@ -256,6 +256,135 @@ async def poll_github_actions_optional(
         return []
 
 
+async def scan_system_health(
+    db: AsyncSession,
+    health: Any,
+    *,
+    settings: Any | None = None,
+) -> list[ProactiveEvent]:
+    """Evaluate real RuntimeHealthResponse against configured thresholds.
+
+    Uses hourly-bucketed dedupe keys so repeated ticks within the same hour do
+    not spam alerts. Never performs mutating remediation actions.
+    """
+    from app.core.config import get_settings
+
+    cfg = settings or get_settings()
+    bucket = datetime.now(UTC).strftime("%Y-%m-%dT%H")
+    created: list[ProactiveEvent] = []
+    tel = health.telemetry
+
+    if tel.disk_percent is not None:
+        if tel.disk_percent >= cfg.alert_disk_critical_percent:
+            ev = await ingest_event(
+                db,
+                source="system_health",
+                event_type="system.disk.critical",
+                title=f"Critical internal disk usage: {tel.disk_percent:.1f}%",
+                body=(
+                    f"Root filesystem is at {tel.disk_percent:.1f}% "
+                    f"(free: {round((tel.disk_free_bytes or 0) / (1024**3), 1)} GiB). "
+                    "Free space or verify large data remains on external storage."
+                ),
+                dedupe_key=f"sys.disk.critical:{bucket}",
+                severity="critical",
+                payload={"disk_percent": tel.disk_percent, "disk_free_bytes": tel.disk_free_bytes},
+                untrusted=False,
+            )
+            if ev:
+                created.append(ev)
+        elif tel.disk_percent >= cfg.alert_disk_warn_percent:
+            ev = await ingest_event(
+                db,
+                source="system_health",
+                event_type="system.disk.high",
+                title=f"High internal disk usage: {tel.disk_percent:.1f}%",
+                body=(
+                    f"Root filesystem is at {tel.disk_percent:.1f}% "
+                    f"(free: {round((tel.disk_free_bytes or 0) / (1024**3), 1)} GiB)."
+                ),
+                dedupe_key=f"sys.disk.high:{bucket}",
+                severity="high",
+                payload={"disk_percent": tel.disk_percent, "disk_free_bytes": tel.disk_free_bytes},
+                untrusted=False,
+            )
+            if ev:
+                created.append(ev)
+
+    if tel.memory_percent is not None and tel.memory_percent >= cfg.alert_memory_warn_percent:
+        ev = await ingest_event(
+            db,
+            source="system_health",
+            event_type="system.memory.high",
+            title=f"High unified memory usage: {tel.memory_percent:.1f}%",
+            body=(
+                f"System memory is at {tel.memory_percent:.1f}%. "
+                "Consider unloading idle models or closing heavy processes."
+            ),
+            dedupe_key=f"sys.memory.high:{bucket}",
+            severity="high",
+            payload={"memory_percent": tel.memory_percent},
+            untrusted=False,
+        )
+        if ev:
+            created.append(ev)
+
+    if tel.external_storage_mounted is False and tel.external_storage_path:
+        ev = await ingest_event(
+            db,
+            source="system_health",
+            event_type="system.storage.unmounted",
+            title=f"External storage unavailable: {tel.external_storage_path}",
+            body=(
+                f"Configured external volume {tel.external_storage_path} is not mounted. "
+                "Ollama models, Whisper weights, or Docker data stored there may be unavailable."
+            ),
+            dedupe_key=f"sys.storage.unmounted:{tel.external_storage_path}:{bucket}",
+            severity="high",
+            payload={"path": tel.external_storage_path},
+            untrusted=False,
+        )
+        if ev:
+            created.append(ev)
+
+    critical_services = {"postgres", "redis", "hermes", "ollama"}
+    for svc in health.services:
+        if svc.name in critical_services and svc.enabled and svc.status != "ok":
+            ev = await ingest_event(
+                db,
+                source="system_health",
+                event_type=f"system.service.{svc.status}",
+                title=f"Service {svc.name} is {svc.status}",
+                body=svc.detail or f"{svc.name} reported status={svc.status}.",
+                dedupe_key=f"sys.svc.{svc.name}:{svc.status}:{bucket}",
+                severity="high",
+                payload={"service": svc.name, "status": svc.status, "detail": svc.detail},
+                untrusted=False,
+            )
+            if ev:
+                created.append(ev)
+
+    for container in tel.docker_containers or []:
+        restarts = int(container.get("restart_count") or 0)
+        cname = str(container.get("name") or "unknown")
+        if restarts >= 3:
+            ev = await ingest_event(
+                db,
+                source="system_health",
+                event_type="system.docker.restart_loop",
+                title=f"Container {cname} has restarted {restarts} times",
+                body=f"Docker container `{cname}` state={container.get('state')} ({container.get('status')}).",
+                dedupe_key=f"sys.docker.restart:{cname}:{bucket}",
+                severity="high",
+                payload=container,
+                untrusted=False,
+            )
+            if ev:
+                created.append(ev)
+
+    return created
+
+
 async def process_unprocessed_events(
     db: AsyncSession,
     *,

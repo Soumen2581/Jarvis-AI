@@ -87,12 +87,12 @@ CAPS = [
     IntegrationCapability(
         id="capture_screenshot",
         name="Capture screenshot",
-        description="Screenshot of rendered page (requires headless runtime — not enabled in Phase 6)",
+        description="Screenshot of rendered page (requires optional playwright install + BROWSER_ENABLED=true)",
         read_only=True,
         permission_scopes=["browser_read"],
         risk=CapabilityRisk.MEDIUM,
         requires_approval=False,
-        enabled=False,
+        enabled=True,
     ),
     IntegrationCapability(
         id="submit_form",
@@ -106,6 +106,12 @@ CAPS = [
         idempotent=False,
     ),
 ]
+
+
+def _has_playwright() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("playwright") is not None
 
 
 class BrowserAdapter(IntegrationAdapter):
@@ -130,7 +136,11 @@ class BrowserAdapter(IntegrationAdapter):
                 c.model_copy(update={"enabled": False}) if c.id != "submit_form" else c
                 for c in CAPS
             ]
-        return list(CAPS)
+        pw_ok = _has_playwright()
+        return [
+            c.model_copy(update={"enabled": pw_ok}) if c.id == "capture_screenshot" else c
+            for c in CAPS
+        ]
 
     async def status(self, *, user_id: UUID | None = None) -> IntegrationStatus:
         del user_id
@@ -204,6 +214,9 @@ class BrowserAdapter(IntegrationAdapter):
                 error="invalid_url",
                 message="Only http(s) URLs are allowed.",
             )
+
+        if cap.id == "capture_screenshot":
+            return await self._capture_screenshot_playwright(url, request.timeout_seconds)
 
         if cap.id == "submit_form":
             return IntegrationInvokeResult(
@@ -309,6 +322,62 @@ class BrowserAdapter(IntegrationAdapter):
         finally:
             if owns:
                 await client.aclose()
+
+    async def _capture_screenshot_playwright(
+        self, url: str, timeout: int | None
+    ) -> IntegrationInvokeResult:
+        """Optional headless screenshot using Playwright when installed locally."""
+        try:
+            from playwright.async_api import async_playwright  # type: ignore[import-not-found]
+        except ImportError:
+            return IntegrationInvokeResult(
+                ok=False,
+                executed=False,
+                integration_id=self.id,
+                capability_id="capture_screenshot",
+                error="playwright_not_installed",
+                message=(
+                    "Optional Playwright backend is not installed. "
+                    "Install with: pip install playwright && playwright install chromium"
+                ),
+            )
+        import base64
+
+        timeout_ms = int((timeout or self.settings.browser_timeout_seconds) * 1000)
+        try:
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(headless=True)
+                try:
+                    page = await browser.new_page(viewport={"width": 1280, "height": 800})
+                    await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+                    png_bytes = await page.screenshot(type="png", full_page=False, timeout=timeout_ms)
+                    final_url = page.url
+                finally:
+                    await browser.close()
+        except Exception as exc:  # noqa: BLE001
+            return IntegrationInvokeResult(
+                ok=False,
+                executed=True,
+                integration_id=self.id,
+                capability_id="capture_screenshot",
+                error=type(exc).__name__,
+                message=f"Playwright screenshot failed: {exc}",
+            )
+        return IntegrationInvokeResult(
+            ok=True,
+            executed=True,
+            integration_id=self.id,
+            capability_id="capture_screenshot",
+            output={
+                "url": final_url,
+                "format": "png",
+                "size_bytes": len(png_bytes),
+                "image_base64": base64.b64encode(png_bytes).decode("ascii"),
+                "untrusted": True,
+            },
+            message=f"Captured screenshot of {final_url} ({len(png_bytes)} bytes)",
+            untrusted_content=True,
+        )
 
 
 def _extract_text(raw_html: str) -> str:

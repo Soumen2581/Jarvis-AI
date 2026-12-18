@@ -171,7 +171,8 @@ async def search_memory(
         categories=payload.categories,
         statuses=payload.statuses or [MemoryStatus.APPROVED],
         limit=payload.limit,
-        hybrid=True,
+        hybrid=payload.mode != "keyword",
+        mode=payload.mode,
     )
     hits: list[MemorySearchHit] = []
     memory_hits: list[MemoryHit] = []
@@ -220,8 +221,72 @@ async def search_memory(
         query=payload.query,
         hits=hits,
         retrieval_mode=mode,
+        memory_retrieval_mode=mode,
         wrapped_context=wrap_memory_context(memory_hits),
     )
+
+
+@router.get("/export")
+async def export_memories(
+    project_id: UUID | None = Query(default=None),
+    include_global: bool = Query(default=True),
+    db: AsyncSession = Depends(get_db),
+    principal: AuthPrincipal = Depends(get_current_principal),
+) -> dict:
+    """Export authorized memory entries as portable JSON (excludes internal embedding refs)."""
+    from datetime import UTC, datetime
+
+    await _authorize_project(db, project_id, principal)
+    entries = await memory_service.list_memory(
+        db,
+        project_id=project_id,
+        include_global=include_global,
+        statuses=list(MemoryStatus),
+        include_expired=True,
+        limit=1000,
+    )
+    return {
+        "exported_at": datetime.now(UTC).isoformat(),
+        "count": len(entries),
+        "entries": [
+            {
+                "id": str(e.id),
+                "project_id": str(e.project_id) if e.project_id else None,
+                "scope": e.scope,
+                "category": e.category,
+                "status": e.status,
+                "title": e.title,
+                "content": e.content,
+                "source": e.source,
+                "source_ref": e.source_ref,
+                "confidence": e.confidence,
+                "verification_status": e.verification_status,
+                "expires_at": e.expires_at.isoformat() if e.expires_at else None,
+                "created_at": e.created_at.isoformat() if e.created_at else None,
+                "updated_at": e.updated_at.isoformat() if e.updated_at else None,
+            }
+            for e in entries
+        ],
+    }
+
+
+@router.post("/prune")
+async def prune_memories(
+    delete_archived: bool = Query(default=False),
+    older_than_days: int | None = Query(default=None, ge=1, le=3650),
+    db: AsyncSession = Depends(get_db),
+    _principal: AuthPrincipal = Depends(require_operator),
+) -> dict:
+    """Archive expired memories (TTL elapsed) and optionally delete old archived entries."""
+    from app.core.config import get_settings
+
+    archived = await memory_service.archive_expired_memories(db)
+    deleted = 0
+    if delete_archived:
+        days = older_than_days or get_settings().memory_archived_retention_days
+        deleted = await memory_service.prune_archived_memories(db, older_than_days=days)
+    await db.commit()
+    return {"archived": archived, "deleted": deleted}
 
 
 @router.get("/duplicates", response_model=list[MemoryDuplicateGroup])

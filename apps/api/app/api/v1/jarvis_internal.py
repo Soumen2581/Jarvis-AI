@@ -8,6 +8,8 @@ without direct Postgres access.
 from __future__ import annotations
 
 import hmac
+import re
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -209,3 +211,91 @@ async def internal_memory_propose(
         "status": entry.status,
         "approved": False,
     }
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[5]
+_ALLOWED_LOG_FILES: dict[str, Path] = {
+    "api": Path("/tmp/devos-api.log"),
+    "web": Path("/tmp/devos-web.log"),
+    "hermes": _REPO_ROOT / ".envs" / "hermes-home" / "hermes-gateway.log",
+}
+_LOG_SECRET_PATTERNS = (
+    (re.compile(r"(?i)(authorization|bearer)\s*[:=]?\s*[A-Za-z0-9._\-]{12,}"), r"\1 [REDACTED]"),
+    (re.compile(r"(?i)(api[_-]?key|secret|password|passwd|token)\s*[:=]\s*\S+"), r"\1=[REDACTED]"),
+    (re.compile(r"sk-[A-Za-z0-9]{16,}"), "[REDACTED_KEY]"),
+)
+
+
+def _redact_log_line(line: str) -> str:
+    out = line
+    for pat, repl in _LOG_SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+@router.get("/project/status")
+async def internal_project_status(
+    project_id: UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    caller: AuthPrincipal = Depends(require_internal_tool_caller),
+) -> dict[str, Any]:
+    """Read-only project continuity snapshot (tasks, executions, approved memory, live git)."""
+    from app.services.project_continuity import build_continuation_brief
+
+    return await build_continuation_brief(db, project_id=project_id, user_id=caller.user_id)
+
+
+@router.get("/docker/status")
+async def internal_docker_status(
+    _caller: AuthPrincipal = Depends(require_internal_tool_caller),
+) -> dict[str, Any]:
+    """Read-only Docker container list, state, and restart counts."""
+    from app.services.system_health import _probe_docker
+
+    svc, available, containers = await _probe_docker()
+    return {
+        "available": available,
+        "status": svc.status,
+        "detail": svc.detail,
+        "running": sum(1 for c in containers if str(c.get("state") or "").lower() == "running"),
+        "total": len(containers),
+        "containers": containers,
+    }
+
+
+@router.get("/telemetry/history")
+async def internal_telemetry_history(
+    window: str = "1h",
+    limit: int = 120,
+    db: AsyncSession = Depends(get_db),
+    _caller: AuthPrincipal = Depends(require_internal_tool_caller),
+) -> dict[str, Any]:
+    """Read-only historical telemetry samples for trend inspection."""
+    from app.services.telemetry_history import query_telemetry_history
+
+    return await query_telemetry_history(db, window=window, limit=min(max(1, limit), 360))
+
+
+@router.get("/logs/tail")
+async def internal_logs_tail(
+    service: str = "api",
+    lines: int = 40,
+    _caller: AuthPrincipal = Depends(require_internal_tool_caller),
+) -> dict[str, Any]:
+    """Read-only, bounded, secret-redacted tail of allow-listed DevOS/Hermes logs."""
+    key = (service or "api").strip().lower()
+    if key not in _ALLOWED_LOG_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown service '{service}'. Allowed: {', '.join(sorted(_ALLOWED_LOG_FILES))}.",
+        )
+    bounded = max(1, min(int(lines), 120))
+    path = _ALLOWED_LOG_FILES[key]
+    if not path.is_file():
+        return {"service": key, "available": False, "path": str(path), "lines": []}
+    try:
+        raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        return {"service": key, "available": False, "error": str(exc)[:140], "lines": []}
+    tail = [_redact_log_line(ln)[:400] for ln in raw_lines[-bounded:]]
+    return {"service": key, "available": True, "count": len(tail), "lines": tail}

@@ -260,8 +260,9 @@ async def test_openjarvis_provider_and_router_registration():
     status = disabled_router.status()
     assert status.any_configured is False
     names = [p.provider for p in status.providers]
-    assert names == ["openai", "anthropic", "openjarvis"]
+    assert names == ["openai", "anthropic", "openjarvis", "ollama"]
     assert status.providers[2].configured is False
+    assert status.providers[3].configured is False
 
     enabled_settings = _mock_settings(
         OPENJARVIS_ENABLED=True,

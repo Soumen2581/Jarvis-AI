@@ -80,7 +80,15 @@ class Settings(BaseSettings):
 
     # Phase 8 proactive intelligence (default recommend-only)
     proactive_enabled: bool = Field(default=True, alias="PROACTIVE_ENABLED")
+    proactive_monitor_enabled: bool = Field(default=True, alias="PROACTIVE_MONITOR_ENABLED")
     proactive_tick_seconds: int = Field(default=60, alias="PROACTIVE_TICK_SECONDS")
+    telemetry_retention_days: int = Field(default=7, alias="TELEMETRY_RETENTION_DAYS")
+    external_storage_path: str = Field(
+        default="/Volumes/Brainwavez", alias="JARVIS_EXTERNAL_STORAGE_PATH"
+    )
+    alert_disk_warn_percent: float = Field(default=90.0, alias="ALERT_DISK_WARN_PERCENT")
+    alert_disk_critical_percent: float = Field(default=95.0, alias="ALERT_DISK_CRITICAL_PERCENT")
+    alert_memory_warn_percent: float = Field(default=88.0, alias="ALERT_MEMORY_WARN_PERCENT")
 
     ai_daily_budget_usd: float = Field(default=25.0, alias="AI_DAILY_BUDGET_USD")
     ai_monthly_budget_usd: float = Field(default=500.0, alias="AI_MONTHLY_BUDGET_USD")
@@ -99,6 +107,12 @@ class Settings(BaseSettings):
     # Phase 9 M3 — semantic memory / embeddings
     embedding_provider: str = Field(default="auto", alias="EMBEDDING_PROVIDER")
     embedding_model: str = Field(default="text-embedding-3-small", alias="EMBEDDING_MODEL")
+    ollama_embedding_model: str = Field(
+        default="nomic-embed-text", alias="OLLAMA_EMBEDDING_MODEL"
+    )
+    memory_archived_retention_days: int = Field(
+        default=90, alias="MEMORY_ARCHIVED_RETENTION_DAYS"
+    )
     embedding_hybrid_semantic_weight: float = Field(
         default=0.55, alias="EMBEDDING_HYBRID_SEMANTIC_WEIGHT"
     )
@@ -154,6 +168,8 @@ class Settings(BaseSettings):
     hermes_api_key: str | None = Field(default=None, alias="HERMES_API_KEY")
     hermes_timeout_seconds: int = Field(default=180, alias="HERMES_TIMEOUT_SECONDS")
     hermes_default_model: str = Field(default="", alias="HERMES_DEFAULT_MODEL")
+    hermes_approval_ttl_seconds: int = Field(default=600, alias="HERMES_APPROVAL_TTL_SECONDS")
+    jarvis_autonomy_level: int = Field(default=2, alias="JARVIS_AUTONOMY_LEVEL")
 
     openjarvis_enabled: bool = Field(default=False, alias="OPENJARVIS_ENABLED")
     openjarvis_host: str = Field(default="127.0.0.1", alias="OPENJARVIS_HOST")
@@ -167,7 +183,10 @@ class Settings(BaseSettings):
     openjarvis_timeout_seconds: int = Field(default=120, alias="OPENJARVIS_TIMEOUT_SECONDS")
     openjarvis_default_model: str = Field(default="", alias="OPENJARVIS_DEFAULT_MODEL")
 
+    ollama_enabled: bool = Field(default=False, alias="OLLAMA_ENABLED")
     ollama_host: str = Field(default="http://127.0.0.1:11434", alias="OLLAMA_HOST")
+    ollama_default_model: str = Field(default="", alias="OLLAMA_DEFAULT_MODEL")
+    ollama_timeout_seconds: int = Field(default=120, alias="OLLAMA_TIMEOUT_SECONDS")
     ollama_max_loaded_models: int = Field(default=1, alias="OLLAMA_MAX_LOADED_MODELS")
     ollama_num_parallel: int = Field(default=1, alias="OLLAMA_NUM_PARALLEL")
     ollama_keep_alive: str = Field(default="10m", alias="OLLAMA_KEEP_ALIVE")

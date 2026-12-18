@@ -191,6 +191,36 @@ class DeveloperIntentRouter(IntentRouter):
             :2000
         ]
 
+        if any(
+            token in text
+            for token in (
+                "continue where we left off",
+                "pick up where we left off",
+                "resume where we left off",
+                "where did we leave off",
+                "continue my project",
+                "continue my development project",
+                "continue the project",
+                "resume the project",
+                "resume my project",
+                "what was i working on",
+                "catch me up on my project",
+            )
+        ):
+            return _apply_safety(
+                IntentRoute(
+                    domain=IntentDomain.DEVELOPER,
+                    action="project.continue",
+                    confidence=0.82,
+                    requires_approval=False,
+                    target_service="assistant",
+                    payload=_project_payload(request),
+                    rationale="Project continuity phrasing → inspect live repo, tasks, and memory",
+                    routing_source="heuristic",
+                ),
+                request,
+            )
+
         if any(token in text for token in ("remember that", "save to memory", "forget that")):
             return _apply_safety(
                 IntentRoute(
@@ -684,6 +714,9 @@ class HybridIntentRouter(IntentRouter):
             ],
             tier="economy",
             task_class=TaskClass.INTENT,
+            temperature=0.0,
+            max_output_tokens=384,
+            response_format={"type": "json_object"},
             db=self.db,
             project_id=project_id,
             conversation_id=conversation_id,

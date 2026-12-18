@@ -565,7 +565,7 @@ def test_hermes_specialists_skills_enrichment_and_delegation_events(
         spec_resp = client.get("/api/v1/jarvis/hermes/specialists")
         assert spec_resp.status_code == 200
         spec_body = spec_resp.json()
-        assert spec_body["count"] == 6
+        assert spec_body["count"] == 8
         assert spec_body["shared_runtime_model"] is True
         assert spec_body["inherits_devos_permissions"] is True
         assert spec_body["execution_model"] == "ephemeral_delegate_task"
@@ -577,6 +577,8 @@ def test_hermes_specialists_skills_enrichment_and_delegation_events(
             "personal-assistant",
             "music-production",
             "data-analysis",
+            "devops",
+            "project-manager",
         }
 
         sk_resp = client.get("/api/v1/jarvis/hermes/skills").json()
